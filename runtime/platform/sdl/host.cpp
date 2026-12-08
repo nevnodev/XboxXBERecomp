@@ -104,6 +104,11 @@ void Key(const SDL_KeyboardEvent& k) {
     uint32_t msg = k.down ? (alt ? WM_SYSKEYDOWN : WM_KEYDOWN) : WM_KEYUP;
     intptr_t lp = (k.repeat ? (1 << 30) : 0) | (alt ? (1 << 29) : 0);
     if (intptr_t result = 0; kGame.message && kGame.message(g_window, msg, vk, lp, &result)) return;
+    // the characters Windows' TranslateMessage makes of these keys, which SDL's text input leaves out
+    if (k.down && (vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_BACK) && kGame.message) {
+        intptr_t result = 0;
+        kGame.message(g_window, WM_CHAR, vk == VK_RETURN ? 13 : vk == VK_ESCAPE ? 27 : 8, lp, &result);
+    }
     if (!k.down || k.repeat) return;
     switch (vk) {
         case VK_F3: DumpThreads(); break;
@@ -120,6 +125,16 @@ void Key(const SDL_KeyboardEvent& k) {
     }
 }
 
+// typed text as Windows' WM_CHAR, a character a message (a title's on-screen keyboard: GameInfo::message)
+void Text(const char* utf8) {
+    if (!kGame.message) return;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(utf8); *p; p++) {
+        if (*p >= 0x80) continue;  // what the console's keyboards have is ASCII
+        intptr_t result = 0;
+        kGame.message(g_window, WM_CHAR, *p, 0, &result);
+    }
+}
+
 // the main thread's loop: SDL's events, until the window closes or the game quits
 void Run() {
     for (;;) {
@@ -133,6 +148,7 @@ void Run() {
                     return;
                 case SDL_EVENT_KEY_DOWN:
                 case SDL_EVENT_KEY_UP: Key(e.key); break;
+                case SDL_EVENT_TEXT_INPUT: Text(e.text.text); break;
                 case SDL_EVENT_GAMEPAD_ADDED: input::PadAdded(e.gdevice.which); break;
                 case SDL_EVENT_GAMEPAD_REMOVED: input::PadRemoved(e.gdevice.which); break;
                 case SDL_EVENT_MOUSE_MOTION:
@@ -376,6 +392,7 @@ int main(int argc, char** argv) {
     }
     app::ApplyNow();
     SDL_ShowWindow(app::g_window);
+    SDL_StartTextInput(app::g_window);  // characters for a title's on-screen keyboard (WM_CHAR)
     SDL_RaiseWindow(app::g_window);
 
     input::Init();

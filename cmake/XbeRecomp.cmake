@@ -1,5 +1,8 @@
 # Original Xbox static recompilation: xbe_recomp, the host runtime and add_xbe_image()
 include_guard(GLOBAL)
+if(APPLE)
+    enable_language(OBJCXX)  # the SDL host's speech (runtime/platform/sdl/speech_mac.mm)
+endif()
 
 get_filename_component(XBE_SDK_DIR ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 # build scripts find the SDK's xdk folder and THIRD_PARTY.txt through this
@@ -115,6 +118,10 @@ if(NOT WIN32 AND XBE_SDL_HOST)
     list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX
         "/app/main\\.cpp$|/app/splash\\.cpp$|/app/handover\\.cpp$|/app/system_info\\.cpp$|/app/screenshot\\.cpp$|/app/game_code\\.cpp$|/core/wheel\\.cpp$|/gpu/d3d12\\.cpp$|/gpu/d3d11\\.cpp$|/audio/xaudio2\\.cpp$")
     file(GLOB XBE_PLATFORM_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/platform/sdl/*.cpp)
+    if(APPLE)  # VoiceOver and the system voice (speech_mac.mm)
+        file(GLOB XBE_PLATFORM_MM CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/platform/sdl/*.mm)
+        list(APPEND XBE_PLATFORM_SOURCES ${XBE_PLATFORM_MM})
+    endif()
     list(APPEND XBE_RUNTIME_SOURCES ${XBE_PLATFORM_SOURCES})
     find_package(Threads REQUIRED)
     # the Vulkan renderer (gpu/vulkan.cpp): the Vulkan SDK's loader, headers, VMA and DXC (HLSL to SPIR-V). VULKAN_SDK
@@ -289,6 +296,7 @@ function(add_xbe_image target xbe config partitions game_dir)
         set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE OFF)
         if(APPLE)
             xbe_mac_bundle(${target})
+            target_link_libraries(${target} PRIVATE "-framework AppKit" "-framework AVFoundation")
         else()
             set_target_properties(${target} PROPERTIES BUILD_RPATH ${XBE_VULKAN_LIB_DIR})
         endif()

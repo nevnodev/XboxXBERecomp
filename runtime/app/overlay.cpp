@@ -26,6 +26,7 @@
 #include "app/classic_theme.h"
 #include "core/input.h"
 #include "core/log.h"
+#include "core/speech.h"
 
 namespace app {
 
@@ -79,26 +80,14 @@ void Scale() {
 void SetHelp(const char* help) { g_help = help; }
 
 // ---- speech for screen readers. Each frame records the selected row's label, value and help line; when they change,
-// the text goes to fn2access_Speak(const char* utf8) of the version.dll next to the exe, if one exports it (the
-// fn2-access NVDA add-on). Without it nothing is said. ----
+// the text goes to speech::Say (core/speech.h: the fn2-access add-on on Windows, VoiceOver on a Mac). ----
 std::string g_say_label, g_say_value, g_say_help;
 std::string g_say_notes;  // the notes the page drew this frame: read for a page with nothing to select (Wheel)
 int g_say_empty = 0;      // frames in a row the page selected nothing
 std::string g_said_page, g_said_label, g_said_value;  // what was said last
 bool g_say_opened = false;                             // the window just opened: say so first
 
-void SpeakText(const std::string& text) {
-    using SpeakFn = void (*)(const char*);
-    static SpeakFn fn = [] {
-        wchar_t path[MAX_PATH];
-        DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
-        if (!n || n >= MAX_PATH) return SpeakFn(nullptr);
-        std::wstring dll = std::filesystem::path(path).parent_path() / L"version.dll";
-        HMODULE m = GetModuleHandleW(dll.c_str());
-        return m ? reinterpret_cast<SpeakFn>(GetProcAddress(m, "fn2access_Speak")) : SpeakFn(nullptr);
-    }();
-    if (fn && !text.empty()) fn(text.c_str());
-}
+void SpeakText(const std::string& text) { speech::Say(text); }
 
 // the selected item, as it will be said: its visible label (before any "##") and value
 void SayFocused(const char* label, const char* value = nullptr) {
