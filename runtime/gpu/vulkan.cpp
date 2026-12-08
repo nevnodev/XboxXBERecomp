@@ -306,6 +306,8 @@ public:
     }
     // no visibility counts yet: every test reads as passed (lens flares show through what hides them)
     void GetReport(uint32_t report) override {
+        static bool told = false;  // none in Fight Night Round 2: said once, for a title that has them
+        if (!told) told = true, LOGR("vulkan: visibility tests are not counted yet: every test passes");
         constexpr uint32_t kTime = 0, kTimeHigh = 4, kCount = 8, kStatus = 12;
         kernel::W32(report + kTime, uint32_t(presents_));
         kernel::W32(report + kTimeHigh, 0);
@@ -407,6 +409,7 @@ private:
     VkImageView BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, DrawTextures& stages);
     VkImageView BindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi,
                                  DrawTextures& stages);
+    VkImageView BindReplacement(const Replacement& r, const TextureDesc& d, uint32_t& levels);
     bool CreateTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi);
     void UploadTexture(Tex& tx, const TextureDesc& d, const uint8_t* p, const uint32_t* colours);
     void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
@@ -1689,6 +1692,15 @@ void VulkanBackend::UploadTexture(Tex& tx, const TextureDesc& d, const uint8_t* 
 
 VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi,
                                             DrawTextures& stages) {
+    // a title's picture in its place (modern buttons, sharp text and HUD, enhanced textures), as d3d11.cpp does
+    if (!d.cube && d.depth == 1 && !fi.depth) {
+        auto r = FindReplacement(d.data);
+        if (r && ((r->sharpened && !(r->world ? app::Get().world_textures : app::Get().sharp_2d)) || !ReplacementFits(*r, d))) r = nullptr;
+        if (VkImageView v = r ? BindReplacement(*r, d, stages.levels[stage]) : VK_NULL_HANDLE) {
+            stages.replaced[stage] = true;
+            return v;
+        }
+    }
     if (draw_2d_) Sharpen2D(d);
     else SharpenWorld(d, s.tss[size_t(stage)][kTssAddressU] == 1, s.tss[size_t(stage)][kTssAddressV] == 1);
     StagePalette palette;
@@ -1712,6 +1724,51 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     stages.levels[stage] = tx.levels;
     if (fi.depth) stages.info[stage].shadow = ShadowDepthKind(d.format);
     Transition(tx.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    return tx.img.view;
+}
+
+// d3d11.cpp's BindReplacement: made again when its size changed, uploaded again (with its levels) for each version
+VkImageView VulkanBackend::BindReplacement(const Replacement& r, const TextureDesc& d, uint32_t& levels) {
+    constexpr uint32_t kFmtA8R8G8B8 = 0x06;
+    const uint64_t key = uint64_t(0xFFFFFFFFu) << 32 | d.data;
+    if (auto had = textures_.find(key); r.sharpened && (had == textures_.end() || !had->second.img || had->second.sig != r.version) &&
+                                        !TakePictureBudget(presents_, r))
+        return VK_NULL_HANDLE;
+    Tex& tx = textures_[key];
+    if (tx.frame != presents_ + 1 && !ReplacementHolds(r)) {
+        Release(tx.img);
+        textures_.erase(key);
+        return VK_NULL_HANDLE;
+    }
+    tx.frame = presents_ + 1;
+    if (!tx.img || tx.sig != r.version) {
+        std::vector<std::vector<uint32_t>> pictures = ReplacementLevels(r);
+        if (!tx.img || tx.d.width != r.width || tx.d.height != r.height || tx.levels != pictures.size()) {
+            TextureDesc rd;
+            rd.data = d.data;
+            rd.format = kFmtA8R8G8B8;
+            rd.width = r.width;
+            rd.height = r.height;
+            rd.levels = uint32_t(pictures.size());
+            if (!CreateTexture(tx, rd, Format(kFmtA8R8G8B8))) {
+                textures_.erase(key);
+                return VK_NULL_HANDLE;
+            }
+            tx.frame = presents_ + 1;
+        }
+        uint32_t w = r.width, h = r.height;
+        for (uint32_t l = 0; l < pictures.size(); l++) {
+            UploadImage(tx.img, l, 0, pictures[l].data(), w * 4, h, w, h);
+            w = std::max(w / 2, 1u);
+            h = std::max(h / 2, 1u);
+        }
+        tx.sig = r.version;
+        static uint32_t loaded = 0;
+        if (++loaded == 1 || loaded % 500 == 0)
+            LOGR("vulkan: %u replacement pictures loaded (the last %08X, %ux%u)", loaded, d.data, r.width, r.height);
+    }
+    Transition(tx.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    levels = tx.levels;
     return tx.img.view;
 }
 
@@ -1962,7 +2019,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (!Assemble(s, prim, start, count, indices, a)) return;
     // points need a size written by the vertex shader here, which the generated ones do not yet: left out
     if (a.topology == Topology::Points) {
-        LOG_FIRST(1, "vulkan: point draws are not drawn yet");
+        // none in Fight Night Round 2 (menus and a fight): said once, for a title that has them
+        static bool told = false;
+        if (!told) told = true, LOGR("vulkan: point draws are not drawn yet (%u vertices, vs %08X)", a.draw_count, s.vs_handle);
         return;
     }
     if (!BindTargets(s)) return;
