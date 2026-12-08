@@ -1,7 +1,7 @@
 // the in-game settings window, F1: display, graphics, the game's own options and controls. Changes are saved to the
 // settings file at once; display mode, resolution and render scale apply at once, aspect at the next start.
 // A section list on the left and one full-width row per setting, in classic Steam's dark olive. Made for a controller:
-// LB/RB change section, up/down rows, left/right change a row's value, A presses, Y clears a binding, B or Start closes.
+// LB/RB (Tab, Shift+Tab, Page Up, Page Down) change section, up/down rows, left/right change a row's value, A presses, Y clears a binding, B or Start closes.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -1021,7 +1021,7 @@ void Prompts(float right, float y) {
     std::string text;
     if (g_prompt_change) text += "[<>] Change    ";
     if (g_prompt_clear) text += "[Y] Clear    ";
-    text += "[A] Select    [LB/RB] Section    [B] Close";
+    text += "[A] Select    [LB/RB or Tab] Section    [B] Close";
     ImGui::GetWindowDrawList()->AddText(ImVec2(right - ImGui::CalcTextSize(text.c_str()).x, y), kDim, text.c_str());
 }
 
@@ -1082,8 +1082,10 @@ void DrawOverlay() {
     bool close = back && !waiting && !popup && !busy;
     busy = waiting || popup;
     if (!popup && !waiting) {
-        int d = (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_PageDown, false) ? 1 : 0) -
-                (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false) ? 1 : 0);
+        // Tab and Shift+Tab too: a Mac keyboard has no Page Up or Page Down keys
+        const bool tab = ImGui::IsKeyPressed(ImGuiKey_Tab, false), shift = ImGui::GetIO().KeyShift;
+        int d = (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || (tab && !shift) ? 1 : 0) -
+                (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || (tab && shift) ? 1 : 0);
         if (d) {
             page = (page + d + int(pages.size())) % int(pages.size());
             g_focus_first = true;
