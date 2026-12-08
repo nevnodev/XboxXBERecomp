@@ -515,8 +515,12 @@ void General(Settings& s) {
     static const char* const kReader[] = {"Automatic", "On", "Off"};
     int reader = s.screen_reader == "on" ? 1 : s.screen_reader == "off" ? 2 : 0;
     if (RowChoice("Screen reader", &reader, kReader, 3,
-                  "Reads the game's menus aloud. Automatic: on while a screen reader runs (VoiceOver on a Mac). "
+#ifdef _WIN32
+                  "Reads the game's menus aloud. Automatic: off for now; the fn2-access add-on reads them. "
                   "Applies at the next start.")) {
+#else
+                  "Reads the game's menus aloud. Automatic: on while VoiceOver runs. Applies at the next start.")) {
+#endif
         s.screen_reader = reader == 1 ? "on" : reader == 2 ? "off" : "auto";
         Save();
     }
