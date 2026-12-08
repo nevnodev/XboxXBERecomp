@@ -83,6 +83,11 @@ struct WheelInfo {
     float steer = 0, throttle = 0, brake = 0, clutch = 0;  // as the game gets them: steer -1 to 1, pedals 0 to 1
     int gear_selected = kGearUnknown, gear_game = kGearUnknown;  // the shifter's position and the car's gear
 };
+#ifdef XBE_SDL_HOST
+// the SDL host's window thread: a controller plugged in or unplugged (SDL joystick ids)
+void PadAdded(uint32_t id);
+void PadRemoved(uint32_t id);
+#endif
 void WheelInit(void* hwnd);  // with the game window (force feedback needs it): starts the wheel thread
 void WheelSetup();           // the bindings again from app::Get(), after the settings window changed them
 // the rig's console inputs, 0 to 1 each in Control order; false when no binding reads a device. steers: the steering

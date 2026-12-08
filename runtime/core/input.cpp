@@ -61,6 +61,10 @@ void RemovePad(SDL_JoystickID id) {
 
 // once a millisecond at most, however many ports and threads read
 void UpdatePads() {
+#ifdef XBE_SDL_HOST
+    // the SDL host's window thread pumps SDL's events (macOS allows it there only) and passes pads on (PadAdded)
+    return;
+#endif
     static uint64_t last = 0;
     uint64_t now = SDL_GetTicks();
     if (!g_sdl || now == last) return;
@@ -74,6 +78,17 @@ void UpdatePads() {
 }
 
 }  // namespace
+
+#ifdef XBE_SDL_HOST
+void PadAdded(uint32_t id) {
+    std::lock_guard lock(g_lock);
+    AddPad(SDL_JoystickID(id));
+}
+void PadRemoved(uint32_t id) {
+    std::lock_guard lock(g_lock);
+    RemovePad(SDL_JoystickID(id));
+}
+#endif
 
 void Init() {
     if (g_sdl) return;  // started already for the game code window

@@ -74,6 +74,14 @@ target_include_directories(xbe_symbols PRIVATE ${XBE_SDK_DIR}/runtime)
 target_compile_definitions(xbe_symbols PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(xbe_symbols PRIVATE Zydis tomlplusplus::tomlplusplus)
 
+# XBE_SDL_HOST (macOS by default): a window, sound and controllers through SDL (runtime/platform/sdl), the GPU still
+# the headless harness's renderer until a native backend exists; off, macOS and Linux build the headless harness's host
+if(APPLE)
+    option(XBE_SDL_HOST "macOS and Linux: the SDL window host instead of the headless one" ON)
+else()
+    option(XBE_SDL_HOST "macOS and Linux: the SDL window host instead of the headless one" OFF)
+endif()
+
 if(WIN32)
 set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -83,6 +91,9 @@ set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
+elseif(XBE_SDL_HOST)
+    set(XBE_IMGUI_SOURCES ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
 else()
     set(XBE_IMGUI_SOURCES)
 endif()
@@ -95,7 +106,16 @@ file(GLOB XBE_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/*/*.cpp)
 # macOS and Linux, for now: the headless harness's host (no window, GPU, audio device or pad; sdk/harness/README.md)
 # in place of the Windows-only parts, as harness/build.sh builds it. A native window, audio and GPU backend replace
 # these stand ins one at a time.
-if(NOT WIN32)
+if(NOT WIN32 AND XBE_SDL_HOST)
+    # Windows-only parts out, the SDL host's in (platform/sdl: the window and its loop, sound, the Win32 names the
+    # shared files use); the GPU is the headless null renderer (harness/null_backend.cpp) for now
+    list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX
+        "/app/main\\.cpp$|/app/splash\\.cpp$|/app/handover\\.cpp$|/app/system_info\\.cpp$|/app/screenshot\\.cpp$|/app/game_code\\.cpp$|/core/wheel\\.cpp$|/gpu/d3d12\\.cpp$|/gpu/d3d11\\.cpp$|/gpu/d3d_common\\.cpp$|/audio/xaudio2\\.cpp$")
+    file(GLOB XBE_PLATFORM_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/platform/sdl/*.cpp)
+    list(APPEND XBE_RUNTIME_SOURCES ${XBE_PLATFORM_SOURCES} ${XBE_SDK_DIR}/harness/null_backend.cpp
+        ${XBE_SDK_DIR}/harness/reference_renderer.cpp ${XBE_SDK_DIR}/harness/audit.cpp)
+    find_package(Threads REQUIRED)
+elseif(NOT WIN32)
     list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX
         "/runtime/app/|/core/input\\.cpp$|/core/wheel\\.cpp$|/gpu/d3d12\\.cpp$|/gpu/d3d11\\.cpp$|/gpu/d3d_common\\.cpp$|/audio/xaudio2\\.cpp$")
     file(GLOB XBE_HARNESS_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/harness/*.cpp)
@@ -201,7 +221,15 @@ function(add_xbe_image target xbe config partitions game_dir)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XBE_SDK_DIR}/runtime ${GEN})
     target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
     target_compile_options(${target} PRIVATE -fno-strict-aliasing)
-    if(NOT WIN32)
+    if(NOT WIN32 AND XBE_SDL_HOST)
+        # the SDL host (above): its Win32 names first, then the harness's for the rest (winsock2.h, dxgiformat.h)
+        target_include_directories(${target} BEFORE PRIVATE ${XBE_SDK_DIR}/runtime/platform/sdl)
+        target_include_directories(${target} PRIVATE ${XBE_SDK_DIR}/harness ${XBE_SDK_DIR}/harness/compat)
+        target_compile_definitions(${target} PRIVATE XBE_SDL_HOST XBE_RAW_VERTICES=0 XBE_RENDER_THREAD=0)
+        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus SDL3::SDL3-static Threads::Threads)
+        set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE OFF)
+        return()
+    elseif(NOT WIN32)
         # the harness host (above): its stand ins for the Win32 names, the defaults harness/build.sh builds with
         target_include_directories(${target} PRIVATE ${XBE_SDK_DIR}/harness ${XBE_SDK_DIR}/harness/compat)
         target_compile_definitions(${target} PRIVATE XBE_RAW_VERTICES=0 XBE_RENDER_THREAD=0)
