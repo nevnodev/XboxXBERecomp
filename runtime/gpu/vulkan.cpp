@@ -371,6 +371,9 @@ private:
     void ResizeSwap();
     void UploadGammaRamp();
     void BlitFrame(VkImageView frame);
+    VkImageView SmaaFrame(Target& t);  // Settings::smaa: the frame through SMAA's passes, null when it cannot
+    Img smaa_[3], smaa_area_, smaa_search_;
+    bool smaa_failed_ = false;
     void ApplySettings();
     void RescaleTargets();
     void FollowShape(const State& s);
@@ -496,7 +499,7 @@ VulkanBackend::~VulkanBackend() {
     }
     for (auto& [k, t] : targets_) Free(t.img), Free(t.fb);
     for (auto& [k, t] : textures_) Free(t.img);
-    for (Img* i : {&dummy_2d_, &dummy_cube_, &dummy_3d_, &lut_}) Free(*i);
+    for (Img* i : {&dummy_2d_, &dummy_cube_, &dummy_3d_, &lut_, &smaa_area_, &smaa_search_, &smaa_[0], &smaa_[1], &smaa_[2]}) Free(*i);
     for (auto& [k, p] : pipelines_) vkDestroyPipeline(dev_, p, nullptr);
     for (auto& [k, m] : modules_) vkDestroyShaderModule(dev_, m, nullptr);
     for (auto& [k, s] : samplers_) vkDestroySampler(dev_, s, nullptr);
@@ -1408,7 +1411,7 @@ void VulkanBackend::Blit(VkImageView src, const float uvrect[4], const BlitOptio
     if (!vs || !ps) return;
     float c[12] = {uvrect[0], uvrect[1], uvrect[2], uvrect[3], o.gamma ? 1.0f : 0.0f, o.alpha ? 1.0f : 0.0f,
                    float(o.taps), o.mul};
-    if (final) c[5] = float((st.fxaa ? 1 : 0) | (st.scale_filter ? 2 : 0)), c[6] = float(std::min<uint32_t>(st.sharpen, 100)) / 100.0f,
+    if (final) c[5] = float((st.fxaa && !st.smaa ? 1 : 0) | (st.scale_filter ? 2 : 0)), c[6] = float(std::min<uint32_t>(st.sharpen, 100)) / 100.0f,
                c[8] = float(std::min<uint32_t>(st.crt, 100)) / 100.0f, c[9] = kCrtLines;
     VkImageView v[2] = {src, lut_.view};
     FullScreen(vh, ph, c, 12, v, 2, o.over ? 1 : 0, 0);
@@ -2161,6 +2164,68 @@ void VulkanBackend::ResizeSwap() {
     CreateSwapchain();
 }
 
+// d3d11.cpp's SmaaFrame: edges, weights, then the blend, each a full screen pass into an image of the target's size
+VkImageView VulkanBackend::SmaaFrame(Target& t) {
+    if (smaa_failed_) return VK_NULL_HANDLE;
+    const VkImageUsageFlags lookup = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (!smaa_area_) {
+        if (!CreateImage(smaa_area_, VK_FORMAT_R8G8_UNORM, kSmaaAreaWidth, kSmaaAreaHeight, lookup) ||
+            !CreateImage(smaa_search_, VK_FORMAT_R8_UNORM, kSmaaSearchWidth, kSmaaSearchHeight, lookup)) {
+            smaa_failed_ = true;
+            return VK_NULL_HANDLE;
+        }
+        // UploadImage counts rows in 4 byte texels: these lookups go up a row at a time
+        for (uint32_t y = 0; y < kSmaaAreaHeight; y++) {
+            uint8_t* dst;
+            VkDeviceSize at = Ring(kSmaaAreaWidth * 2, 16, dst);
+            std::memcpy(dst, kSmaaArea + size_t(y) * kSmaaAreaWidth * 2, kSmaaAreaWidth * 2);
+            Transition(smaa_area_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkBufferImageCopy c{at, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, int32_t(y), 0}, {kSmaaAreaWidth, 1, 1}};
+            vkCmdCopyBufferToImage(F().cmd, F().ring, smaa_area_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        }
+        {
+            uint8_t* dst;
+            VkDeviceSize at = Ring(kSmaaSearchWidth * kSmaaSearchHeight, 16, dst);
+            std::memcpy(dst, kSmaaSearch, kSmaaSearchWidth * kSmaaSearchHeight);
+            Transition(smaa_search_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkBufferImageCopy c{at, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kSmaaSearchWidth, kSmaaSearchHeight, 1}};
+            vkCmdCopyBufferToImage(F().cmd, F().ring, smaa_search_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        }
+        Transition(smaa_area_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        Transition(smaa_search_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    if (smaa_[0].w != t.w || smaa_[0].h != t.h) {
+        for (Img& p : smaa_) {
+            Release(p);
+            if (!CreateImage(p, kBgra, t.w, t.h, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+                smaa_failed_ = true;
+                return VK_NULL_HANDLE;
+            }
+        }
+    }
+    const float c[8] = {0, 0, 1, 1, 1.0f / t.w, 1.0f / t.h, float(t.w), float(t.h)};
+    auto pass = [&](const char* vse, const char* pse, Img& dst, std::initializer_list<VkImageView> views) {
+        uint64_t vh, ph;
+        if (!Module(kSmaaHlsl, vse, "vs_5_0", vh) || !Module(kSmaaHlsl, pse, "ps_5_0", ph)) return false;
+        pass_entry::names[vh] = vse;
+        pass_entry::names[ph] = pse;
+        PassTarget(&dst, nullptr, t.w, t.h);
+        FullScreen(vh, ph, c, 8, views.begin(), uint32_t(views.size()), 0, 0);
+        EndRender();
+        Transition(dst, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        return true;
+    };
+    Transition(t.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (!pass("vsedge", "psedge", smaa_[0], {t.img.view}) ||
+        !pass("vsweight", "psweight", smaa_[1], {smaa_[0].view, smaa_area_.view, smaa_search_.view}) ||
+        !pass("vsblend", "psblend", smaa_[2], {t.img.view, smaa_[1].view})) {
+        smaa_failed_ = true;
+        LOGE("vulkan: SMAA could not be made, the frame goes without it");
+        return VK_NULL_HANDLE;
+    }
+    return smaa_[2].view;
+}
+
 void VulkanBackend::BlitFrame(VkImageView frame) {
     float aspect = DrawnAspect(), shown = std::min(app::ShownAspect(), aspect);
     float w = float(bb_w_), h = float(bb_h_);
@@ -2201,6 +2266,9 @@ void VulkanBackend::Present(const Surface& front) {
         shot = false;
     }
     if (t) Transition(t->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    VkImageView frame = t ? t->img.view : VK_NULL_HANDLE;
+    if (t && app::Get().smaa)
+        if (VkImageView smoothed = SmaaFrame(*t)) frame = smoothed;
     Frame& f = F();
     uint32_t index = 0;
     VkResult acq = vkAcquireNextImageKHR(dev_, swap_, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &index);
@@ -2231,7 +2299,7 @@ void VulkanBackend::Present(const Surface& front) {
         render_colour_ = &bb;
         render_ds_ = nullptr;
     }
-    if (t) BlitFrame(t->img.view);
+    if (frame) BlitFrame(frame);
     RenderUi();
     EndRender();
     // a screenshot of the window: the back buffer copied out with the frame, read once the frame is done
