@@ -78,6 +78,32 @@ void Scale() {
 
 void SetHelp(const char* help) { g_help = help; }
 
+// ---- speech for screen readers. Each frame records the selected row's label, value and help line; when they change,
+// the text goes to fn2access_Speak(const char* utf8) of the version.dll next to the exe, if one exports it (the
+// fn2-access NVDA add-on). Without it nothing is said. ----
+std::string g_say_label, g_say_value, g_say_help;
+std::string g_said_page, g_said_label, g_said_value;  // what was said last
+bool g_say_opened = false;                             // the window just opened: say so first
+
+void SpeakText(const std::string& text) {
+    using SpeakFn = void (*)(const char*);
+    static SpeakFn fn = [] {
+        wchar_t path[MAX_PATH];
+        DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        if (!n || n >= MAX_PATH) return SpeakFn(nullptr);
+        std::wstring dll = std::filesystem::path(path).parent_path() / L"version.dll";
+        HMODULE m = GetModuleHandleW(dll.c_str());
+        return m ? reinterpret_cast<SpeakFn>(GetProcAddress(m, "fn2access_Speak")) : SpeakFn(nullptr);
+    }();
+    if (fn && !text.empty()) fn(text.c_str());
+}
+
+// the selected item, as it will be said: its visible label (before any "##") and value
+void SayFocused(const char* label, const char* value = nullptr) {
+    g_say_label.assign(label, ImGui::FindRenderedTextEnd(label));
+    g_say_value = value ? value : "";
+}
+
 // the arrows on any of a controller or the keyboard, repeating while held; held a second a press counts for `fast`
 int LeftRight(bool repeat, int fast = 1) {
     int dir = 0;
@@ -123,6 +149,10 @@ Row RowBegin(const char* label, const char* help) {
     const char* end = ImGui::FindRenderedTextEnd(label);
     dl->AddText(ImVec2(pos.x + pad, pos.y + (h - ImGui::GetFontSize()) * 0.5f), r.text, label, end);
     if (r.selected || r.hovered) SetHelp(help);
+    if (r.selected) {
+        SayFocused(label);
+        g_say_help = help ? help : "";
+    }
     return r;
 }
 
@@ -137,6 +167,7 @@ void Field(const ImRect& r) {
 }
 
 void ValueText(const Row& r, const char* text, float align = 0.5f) {
+    if (r.selected) g_say_value = text;
     ImVec2 size = ImGui::CalcTextSize(text);
     ImVec2 pos(r.value.Min.x + (r.value.GetWidth() - size.x) * align, r.value.Min.y + (r.value.GetHeight() - size.y) * 0.5f);
     ImGui::GetWindowDrawList()->AddText(ImVec2(std::max(pos.x, r.value.Min.x), pos.y), kText, text);
@@ -246,6 +277,7 @@ bool RowListBegin(const char* label, const char* current, const char* help = nul
 
 bool ListItem(const char* name, bool chosen) {
     bool picked = ImGui::Selectable(name, chosen);
+    if (ImGui::IsItemFocused()) SayFocused(name, chosen ? "chosen" : nullptr);
     if (chosen) ImGui::SetItemDefaultFocus();
     return picked;
 }
@@ -752,6 +784,8 @@ void Controls(Settings& s) {
             if (ImGui::IsItemFocused()) {
                 g_prompt_clear = true;
                 SetHelp(key_help);
+                std::string what = std::string(input::ControlLabel(c)) + (slot ? ", second key" : ", key");
+                SayFocused(what.c_str(), name.c_str());
                 if (!waiting && (ImGui::IsKeyPressed(kClearKey, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false))) {
                     s.keys[c][slot] = 0;
                     Save();
@@ -762,7 +796,11 @@ void Controls(Settings& s) {
         ImGui::TableNextColumn();
         int from = s.pad_map[c];
         if (ImGui::Button((std::string(input::ControlLabel(from)) + "###input").c_str(), ImVec2(-1, 0))) ImGui::OpenPopup("##pad");
-        if (ImGui::IsItemFocused()) SetHelp("The button on your controller that presses this console input.");
+        if (ImGui::IsItemFocused()) {
+            SetHelp("The button on your controller that presses this console input.");
+            std::string what = std::string(input::ControlLabel(c)) + ", controller";
+            SayFocused(what.c_str(), input::ControlLabel(from));
+        }
         ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, ImGui::GetFontSize() * 18));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImGui::GetStyle().FramePadding);
         bool list = ImGui::BeginPopup("##pad");
@@ -850,6 +888,9 @@ void Achievements() {
         float pad = ImGui::GetStyle().FramePadding.x, y = r.rect.Min.y + (r.rect.GetHeight() - ImGui::GetFontSize()) * 0.5f;
         dl->AddText(ImVec2(r.rect.Min.x + pad, y), r.selected ? kWhite : a.unlocked ? kAccent : kDim, a.def->title);
         std::string right = std::to_string(a.def->points) + "   " + (a.unlocked ? a.when : std::string("-"));
+        if (r.selected) {
+            SayFocused(a.def->title, (std::to_string(a.def->points) + " points, " + (a.unlocked ? "unlocked " + a.when : std::string("locked"))).c_str());
+        }
         dl->AddText(ImVec2(r.rect.Max.x - pad - ImGui::CalcTextSize(right.c_str()).x, y), r.text, right.c_str());
         ImGui::PopID();
     }
@@ -882,6 +923,9 @@ std::vector<Mode> ListModes() { return Modes(); }
 
 void ToggleOverlay() {
     g_open = !g_open;
+    g_said_page.clear();  // opening says the section and the row again
+    g_say_opened = g_open;
+    if (!g_open) SpeakText("Settings closed");
     g_bind_control = -1;
     g_focus_first = g_open;
     if (!g_open) input::SwallowHeld();  // what closed it (B, Escape) stays from the game until let go
@@ -930,8 +974,10 @@ void QuitPage() {
             Quit();
             ImGui::CloseCurrentPopup();
         }
+        if (ImGui::IsItemFocused()) SayFocused("Quit the game? Progress since the game last saved is lost. Quit");
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(w, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ImGui::IsItemFocused()) SayFocused("Quit the game? Progress since the game last saved is lost. Cancel");
         ImGui::SetItemDefaultFocus();
         ImGui::EndPopup();
     }
@@ -967,6 +1013,26 @@ void Prompts(float right, float y) {
     if (g_prompt_clear) text += "[Y] Clear    ";
     text += "[A] Select    [LB/RB] Section    [B] Close";
     ImGui::GetWindowDrawList()->AddText(ImVec2(right - ImGui::CalcTextSize(text.c_str()).x, y), kDim, text.c_str());
+}
+
+// what changed since the last frame: on opening the window or a section, its name first; a new row is read with its
+// value and help line, a new value alone
+void Speech(const char* page) {
+    if (g_say_label.empty() && g_say_value.empty()) return;  // nothing selected this frame (a page still settling)
+    std::string say;
+    bool new_page = g_said_page != page, new_row = new_page || g_said_label != g_say_label;
+    if (g_say_opened) say = "Settings. ";
+    g_say_opened = false;
+    if (new_page) say += std::string(page) + ". ";
+    if (new_row) {
+        say += g_say_label;
+        if (!g_say_value.empty()) say += ", " + g_say_value;
+        if (!g_say_help.empty()) say += ". " + g_say_help;
+    } else if (g_said_value != g_say_value) {
+        say = g_say_value;
+    }
+    g_said_page = page, g_said_label = g_say_label, g_said_value = g_say_value;
+    SpeakText(say);
 }
 
 }  // namespace
@@ -1061,6 +1127,7 @@ void DrawOverlay() {
 
         // the page; a controller's selection always stays in it
         g_help = nullptr;
+        g_say_label.clear(), g_say_value.clear(), g_say_help.clear();
         g_prompt_change = g_prompt_clear = false;
         ImGui::SetCursorScreenPos(origin + ImVec2(side_w, head_h + 1));
         ImVec2 page_size(size.x - side_w, size.y - head_h - 1 - foot_h);
@@ -1092,6 +1159,7 @@ void DrawOverlay() {
         Prompts(origin.x + size.x - pad, origin.y + size.y - em * 1.45f);
     }
     ImGui::End();
+    Speech(pages[page].name);
     if (!open) ToggleOverlay();
 }
 
