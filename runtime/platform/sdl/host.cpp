@@ -103,7 +103,9 @@ void Key(const SDL_KeyboardEvent& k) {
     {
         std::lock_guard lock(UiLock());
         // F1 opens and closes the settings window, as on Windows; a key binding it waits for takes the next key
-        if (k.down && !k.repeat && vk == VK_F1) {
+        // and Cmd+, (a Mac's own Settings shortcut): Ctrl+F1 is macOS's, and plain F1 a brightness key unless Fn is held
+        const bool settings_key = vk == VK_F1 || ((k.mod & SDL_KMOD_GUI) && k.scancode == SDL_SCANCODE_COMMA);
+        if (k.down && !k.repeat && settings_key) {
             ToggleOverlay();
             return;
         }
