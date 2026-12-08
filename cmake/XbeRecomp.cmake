@@ -74,6 +74,7 @@ target_include_directories(xbe_symbols PRIVATE ${XBE_SDK_DIR}/runtime)
 target_compile_definitions(xbe_symbols PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(xbe_symbols PRIVATE Zydis tomlplusplus::tomlplusplus)
 
+if(WIN32)
 set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -82,12 +83,25 @@ set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
+else()
+    set(XBE_IMGUI_SOURCES)
+endif()
 
 # the settings window reads controllers from the runtime's SDL input (app::FeedPad), not XInput
 set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp PROPERTIES
     COMPILE_DEFINITIONS IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 
 file(GLOB XBE_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/*/*.cpp)
+# macOS and Linux, for now: the headless harness's host (no window, GPU, audio device or pad; sdk/harness/README.md)
+# in place of the Windows-only parts, as harness/build.sh builds it. A native window, audio and GPU backend replace
+# these stand ins one at a time.
+if(NOT WIN32)
+    list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX
+        "/runtime/app/|/core/input\\.cpp$|/core/wheel\\.cpp$|/gpu/d3d12\\.cpp$|/gpu/d3d11\\.cpp$|/gpu/d3d_common\\.cpp$|/audio/xaudio2\\.cpp$")
+    file(GLOB XBE_HARNESS_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/harness/*.cpp)
+    list(APPEND XBE_RUNTIME_SOURCES ${XBE_HARNESS_SOURCES})
+    find_package(Threads REQUIRED)
+endif()
 # SDL's headers go to the input code alone (it is linked LINK_ONLY), so the generated sources' compile line stays the same
 set_source_files_properties(${XBE_SDK_DIR}/runtime/core/input.cpp PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 
@@ -187,6 +201,13 @@ function(add_xbe_image target xbe config partitions game_dir)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XBE_SDK_DIR}/runtime ${GEN})
     target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
     target_compile_options(${target} PRIVATE -fno-strict-aliasing)
+    if(NOT WIN32)
+        # the harness host (above): its stand ins for the Win32 names, the defaults harness/build.sh builds with
+        target_include_directories(${target} PRIVATE ${XBE_SDK_DIR}/harness ${XBE_SDK_DIR}/harness/compat)
+        target_compile_definitions(${target} PRIVATE XBE_RAW_VERTICES=0 XBE_RENDER_THREAD=0)
+        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Threads::Threads)
+        return()
+    endif()
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus $<LINK_ONLY:SDL3::SDL3-static> d3d12 d3d11 dinput8 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp winmm dwmapi ws2_32)
     # lld keeps the recompiled weak functions overridable by the host ones
