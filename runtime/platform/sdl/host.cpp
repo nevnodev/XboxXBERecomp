@@ -169,9 +169,15 @@ std::string Sysctl(const char* name) {
 
 std::filesystem::path ExeDir() {
     // beside the executable, as on Windows: settings, logs, the emulated hard disk, and the assets search starts here
+    // inside a Mac app bundle, the folder holding the .app: the bundle stays as it was signed, and the game's folder
+    // (assets beside the app, or above it) is found as on Windows
     static const std::filesystem::path dir = [] {
         const char* base = SDL_GetBasePath();
-        return base ? std::filesystem::path(base) : std::filesystem::current_path();
+        std::filesystem::path p = base ? std::filesystem::path(base) : std::filesystem::current_path();
+        std::string s = p.string();
+        if (size_t app = s.rfind(".app/Contents/"); app != std::string::npos)
+            p = std::filesystem::path(s.substr(0, app + 4)).parent_path();
+        return p;
     }();
     return dir;
 }

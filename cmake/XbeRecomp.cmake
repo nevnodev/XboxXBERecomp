@@ -140,6 +140,48 @@ endif()
 # SDL's headers go to the input code alone (it is linked LINK_ONLY), so the generated sources' compile line stays the same
 set_source_files_properties(${XBE_SDK_DIR}/runtime/core/input.cpp PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 
+# macOS: the SDL host as <target>.app, carrying what it needs to run on a Mac without the Vulkan SDK: the Vulkan loader,
+# KosmicKrisp (Apple silicon) and MoltenVK (the x86_64 slice, and a fallback) as its drivers, found by the loader in
+# Contents/Resources/vulkan/icd.d, and DXC for the shaders. launcher/icon.ico, when the game has one, is its icon.
+function(xbe_mac_bundle target)
+    set(info ${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist)
+    file(WRITE ${info} "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\"><dict>
+<key>CFBundleExecutable</key><string>${target}</string>
+<key>CFBundleIdentifier</key><string>io.github.xbe-recomp.${target}</string>
+<key>CFBundleName</key><string>${target}</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleIconFile</key><string>${target}</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>GCSupportsControllerUserInteraction</key><true/>
+</dict></plist>
+")
+    set_target_properties(${target} PROPERTIES MACOSX_BUNDLE ON MACOSX_BUNDLE_INFO_PLIST ${info}
+        BUILD_RPATH "@executable_path/../Frameworks" INSTALL_RPATH "@executable_path/../Frameworks")
+    set(lib ${XBE_VULKAN_LIB_DIR})
+    set(app $<TARGET_BUNDLE_CONTENT_DIR:${target}>)
+    set(icd ${CMAKE_CURRENT_BINARY_DIR}/${target}-icd)
+    file(WRITE ${icd}/KosmicKrisp_icd.json "{\"file_format_version\": \"1.0.0\", \"ICD\": {\"library_path\": \"../../../Frameworks/libvulkan_kosmickrisp.dylib\", \"api_version\": \"1.4.0\"}}\n")
+    file(WRITE ${icd}/MoltenVK_icd.json "{\"file_format_version\": \"1.0.0\", \"ICD\": {\"library_path\": \"../../../Frameworks/libMoltenVK.dylib\", \"api_version\": \"1.4.0\", \"is_portability_driver\": true}}\n")
+    set(icon_cmd)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/launcher/icon.ico)
+        set(icon_cmd COMMAND sips -s format icns ${CMAKE_CURRENT_SOURCE_DIR}/launcher/icon.ico --out ${app}/Resources/${target}.icns)
+    endif()
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${app}/Frameworks ${app}/Resources/vulkan/icd.d
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${lib}/libvulkan.1.dylib ${lib}/libdxcompiler.dylib
+                ${lib}/libvulkan_kosmickrisp.dylib ${lib}/libMoltenVK.dylib ${app}/Frameworks
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${icd}/KosmicKrisp_icd.json ${icd}/MoltenVK_icd.json
+                ${app}/Resources/vulkan/icd.d
+        ${icon_cmd}
+        COMMAND codesign --force --sign - ${app}/..
+        VERBATIM)
+endfunction()
+
 # One executable per recompiled image: its code from config/<config> (partitions as that config sets them),
 # the SDK runtime, XBE_HOST_SOURCES shared by every image of the game, and src/<game_dir> hooks only this image has.
 function(add_xbe_image_dll target xbe config partitions game_dir)
@@ -244,7 +286,12 @@ function(add_xbe_image target xbe config partitions game_dir)
         target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus SDL3::SDL3-static Threads::Threads
             Vulkan::Vulkan ${XBE_DXCOMPILER})
         target_include_directories(${target} SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS})
-        set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE OFF BUILD_RPATH ${XBE_VULKAN_LIB_DIR})
+        set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE OFF)
+        if(APPLE)
+            xbe_mac_bundle(${target})
+        else()
+            set_target_properties(${target} PROPERTIES BUILD_RPATH ${XBE_VULKAN_LIB_DIR})
+        endif()
         return()
     elseif(NOT WIN32)
         # the harness host (above): its stand ins for the Win32 names, the defaults harness/build.sh builds with
