@@ -219,6 +219,8 @@ void Load() {
     }
     s.monitor = t["monitor"].value_or(s.monitor);
     s.pause_unfocused = t["pause_unfocused"].value_or(s.pause_unfocused);
+    s.screen_reader = t["screen_reader"].value_or(s.screen_reader);
+    if (s.screen_reader != "on" && s.screen_reader != "off") s.screen_reader = "auto";
     s.show_fps = t["show_fps"].value_or(s.show_fps);
     s.sharp_2d = t["sharp_2d"].value_or(s.sharp_2d);
     s.language = t["language"].value_or(s.language);
@@ -319,6 +321,7 @@ toml::table Table() {
                   {"keyboard", s.keyboard},
                   {"monitor", int64_t(s.monitor)},
                   {"pause_unfocused", s.pause_unfocused},
+                  {"screen_reader", s.screen_reader},
                   {"show_fps", s.show_fps},
                   {"sharp_2d", s.sharp_2d},
                   {"language", int64_t(s.language)},

@@ -49,6 +49,8 @@ struct Settings {
     uint32_t stick_sensitivity[2] = {100, 100};
     uint32_t monitor = 0;            // 0 the primary display, n the nth display Windows lists
     bool pause_unfocused = false;    // the game stands still, silent, while its window is not in front
+    // a game's built-in screen reader (core/speech): "auto" (on while a screen reader runs: VoiceOver on a Mac), "on", "off"
+    std::string screen_reader = "auto";
     bool show_fps = false;           // frames a second in a corner
     bool sharp_2d = true;            // GameInfo::sharpen_2d: the HUD's, menus' and text's pictures enlarged sharp
     uint32_t msaa = 0;               // 0 none, 1 2 3 MSAA 2x 4x 8x on the scene
