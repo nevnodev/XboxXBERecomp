@@ -103,6 +103,9 @@ set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp PR
     COMPILE_DEFINITIONS IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 
 file(GLOB XBE_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/*/*.cpp)
+if(WIN32)
+    list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/gpu/vulkan\\.cpp$")  # the SDL host's renderer, for now
+endif()
 # macOS and Linux, for now: the headless harness's host (no window, GPU, audio device or pad; sdk/harness/README.md)
 # in place of the Windows-only parts, as harness/build.sh builds it. A native window, audio and GPU backend replace
 # these stand ins one at a time.
@@ -110,12 +113,24 @@ if(NOT WIN32 AND XBE_SDL_HOST)
     # Windows-only parts out, the SDL host's in (platform/sdl: the window and its loop, sound, the Win32 names the
     # shared files use); the GPU is the headless null renderer (harness/null_backend.cpp) for now
     list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX
-        "/app/main\\.cpp$|/app/splash\\.cpp$|/app/handover\\.cpp$|/app/system_info\\.cpp$|/app/screenshot\\.cpp$|/app/game_code\\.cpp$|/core/wheel\\.cpp$|/gpu/d3d12\\.cpp$|/gpu/d3d11\\.cpp$|/gpu/d3d_common\\.cpp$|/audio/xaudio2\\.cpp$")
+        "/app/main\\.cpp$|/app/splash\\.cpp$|/app/handover\\.cpp$|/app/system_info\\.cpp$|/app/screenshot\\.cpp$|/app/game_code\\.cpp$|/core/wheel\\.cpp$|/gpu/d3d12\\.cpp$|/gpu/d3d11\\.cpp$|/audio/xaudio2\\.cpp$")
     file(GLOB XBE_PLATFORM_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/platform/sdl/*.cpp)
-    list(APPEND XBE_RUNTIME_SOURCES ${XBE_PLATFORM_SOURCES} ${XBE_SDK_DIR}/harness/null_backend.cpp
-        ${XBE_SDK_DIR}/harness/reference_renderer.cpp ${XBE_SDK_DIR}/harness/audit.cpp)
+    list(APPEND XBE_RUNTIME_SOURCES ${XBE_PLATFORM_SOURCES})
     find_package(Threads REQUIRED)
+    # the Vulkan renderer (gpu/vulkan.cpp): the Vulkan SDK's loader, headers, VMA and DXC (HLSL to SPIR-V). VULKAN_SDK
+    # names it, else the newest under ~/VulkanSDK (LunarG's installer puts it there on a Mac)
+    if(NOT DEFINED ENV{VULKAN_SDK} AND APPLE)
+        file(GLOB XBE_VULKAN_SDKS $ENV{HOME}/VulkanSDK/*/macOS)
+        list(SORT XBE_VULKAN_SDKS COMPARE NATURAL ORDER DESCENDING)
+        list(GET XBE_VULKAN_SDKS 0 XBE_VULKAN_SDK)
+        set(ENV{VULKAN_SDK} ${XBE_VULKAN_SDK})
+    endif()
+    find_package(Vulkan REQUIRED)
+    get_filename_component(XBE_VULKAN_LIB_DIR ${Vulkan_LIBRARY} DIRECTORY)
+    find_library(XBE_DXCOMPILER dxcompiler HINTS ${XBE_VULKAN_LIB_DIR} REQUIRED)
+    message(STATUS "Vulkan: ${Vulkan_LIBRARY}, DXC: ${XBE_DXCOMPILER}")
 elseif(NOT WIN32)
+    list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/gpu/vulkan\\.cpp$")
     list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX
         "/runtime/app/|/core/input\\.cpp$|/core/wheel\\.cpp$|/gpu/d3d12\\.cpp$|/gpu/d3d11\\.cpp$|/gpu/d3d_common\\.cpp$|/audio/xaudio2\\.cpp$")
     file(GLOB XBE_HARNESS_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/harness/*.cpp)
@@ -226,8 +241,10 @@ function(add_xbe_image target xbe config partitions game_dir)
         target_include_directories(${target} BEFORE PRIVATE ${XBE_SDK_DIR}/runtime/platform/sdl)
         target_include_directories(${target} PRIVATE ${XBE_SDK_DIR}/harness ${XBE_SDK_DIR}/harness/compat)
         target_compile_definitions(${target} PRIVATE XBE_SDL_HOST XBE_RAW_VERTICES=0 XBE_RENDER_THREAD=0)
-        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus SDL3::SDL3-static Threads::Threads)
-        set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE OFF)
+        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus SDL3::SDL3-static Threads::Threads
+            Vulkan::Vulkan ${XBE_DXCOMPILER})
+        target_include_directories(${target} SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS})
+        set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE OFF BUILD_RPATH ${XBE_VULKAN_LIB_DIR})
         return()
     elseif(NOT WIN32)
         # the harness host (above): its stand ins for the Win32 names, the defaults harness/build.sh builds with

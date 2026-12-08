@@ -52,7 +52,7 @@ find "$GEN" -maxdepth 1 \( -name 'x86_recomp.*.cpp' -o -name x86_func_mapping.cp
 list=$OUT/host/sources.txt
 others=$(ls "$GEN/.." | grep -vx "$(basename "$GEN")" | paste -sd'|' - || true)
 {
-    ls "$RT"/*/*.cpp | grep -Ev "/runtime/app/|/core/input.cpp|/core/wheel.cpp|/gpu/d3d12.cpp|/gpu/d3d11.cpp|/gpu/d3d_common.cpp|/audio/xaudio2.cpp"
+    ls "$RT"/*/*.cpp | grep -Ev "/runtime/app/|/core/input.cpp|/core/wheel.cpp|/gpu/d3d12.cpp|/gpu/d3d11.cpp|/gpu/d3d_common.cpp|/gpu/vulkan.cpp|/audio/xaudio2.cpp"
     ls "$REPO"/src/*/*.cpp | grep -Ev "/src/(${others:-^$})/" || true
     ls "$H"/*.cpp
     for e in ${EXTRA[@]+"${EXTRA[@]}"}; do echo "$e"; done

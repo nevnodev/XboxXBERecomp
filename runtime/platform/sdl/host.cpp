@@ -363,7 +363,7 @@ int main(int argc, char** argv) {
 
     std::string title = app::Narrow(app::kGame.title);
     if (app::Instance()) title += " [" + std::to_string(app::Instance()) + "]";
-    app::g_window = SDL_CreateWindow(title.c_str(), 1280, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    app::g_window = SDL_CreateWindow(title.c_str(), 1280, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_METAL);
     if (!app::g_window) {
         LOGE("window: %s", SDL_GetError());
         return 1;
