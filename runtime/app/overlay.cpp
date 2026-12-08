@@ -82,6 +82,8 @@ void SetHelp(const char* help) { g_help = help; }
 // the text goes to fn2access_Speak(const char* utf8) of the version.dll next to the exe, if one exports it (the
 // fn2-access NVDA add-on). Without it nothing is said. ----
 std::string g_say_label, g_say_value, g_say_help;
+std::string g_say_notes;  // the notes the page drew this frame: read for a page with nothing to select (Wheel)
+int g_say_empty = 0;      // frames in a row the page selected nothing
 std::string g_said_page, g_said_label, g_said_value;  // what was said last
 bool g_say_opened = false;                             // the window just opened: say so first
 
@@ -348,6 +350,8 @@ void Note(const char* text) {
     ImGui::TextUnformatted(text);
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
+    if (!g_say_notes.empty()) g_say_notes += " ";
+    g_say_notes += text;
 }
 
 // the monitor's modes, widest first, each size once
@@ -1018,7 +1022,18 @@ void Prompts(float right, float y) {
 // what changed since the last frame: on opening the window or a section, its name first; a new row is read with its
 // value and help line, a new value alone
 void Speech(const char* page) {
-    if (g_say_label.empty() && g_say_value.empty()) return;  // nothing selected this frame (a page still settling)
+    if (g_say_label.empty() && g_say_value.empty()) {
+        // nothing selected: a page still settling, or one with nothing to select (Wheel with no wheel), whose name
+        // and notes are read once it has stayed that way for a few frames
+        if (++g_say_empty < 4 || g_said_page == page) return;
+        std::string say = g_say_opened ? "Settings. " : "";
+        g_say_opened = false;
+        say += std::string(page) + ". " + g_say_notes;
+        g_said_page = page, g_said_label.clear(), g_said_value.clear();
+        SpeakText(say);
+        return;
+    }
+    g_say_empty = 0;
     std::string say;
     bool new_page = g_said_page != page, new_row = new_page || g_said_label != g_say_label;
     if (g_say_opened) say = "Settings. ";
@@ -1127,7 +1142,7 @@ void DrawOverlay() {
 
         // the page; a controller's selection always stays in it
         g_help = nullptr;
-        g_say_label.clear(), g_say_value.clear(), g_say_help.clear();
+        g_say_label.clear(), g_say_value.clear(), g_say_help.clear(), g_say_notes.clear();
         g_prompt_change = g_prompt_clear = false;
         ImGui::SetCursorScreenPos(origin + ImVec2(side_w, head_h + 1));
         ImVec2 page_size(size.x - side_w, size.y - head_h - 1 - foot_h);
