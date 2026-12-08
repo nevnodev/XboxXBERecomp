@@ -4,6 +4,11 @@
 // console code: they only build the guest records (5849, Forza 0x268A91 and 0x268B6F). A record is
 // +0 FiberData, +4 StackBase, +8 StackLimit, +0xC the saved stack pointer; a new fiber's start routine is at
 // StackBase - 0x14. The thread's current fiber is at its TLS block + 0xC.
+// macOS hides the ucontext routines unless asked for, before any system header
+#if defined(__APPLE__) && !defined(_XOPEN_SOURCE)
+#define _XOPEN_SOURCE 700
+#define _DARWIN_C_SOURCE
+#endif
 #include <memory>
 #include <unordered_map>
 
@@ -18,6 +23,9 @@
 #else
 #include <sys/mman.h>
 #include <ucontext.h>
+#ifndef MAP_STACK
+#define MAP_STACK 0  // macOS has no such flag
+#endif
 #endif
 
 using namespace kernel;

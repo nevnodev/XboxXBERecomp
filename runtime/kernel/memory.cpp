@@ -16,7 +16,9 @@
 #define NOMINMAX
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 namespace mem {
@@ -58,6 +60,23 @@ bool Init() {
         UnmapViewOfFile(b + kContiguousBase);
         UnmapViewOfFile(b + kWriteCombineBase);
     }
+#elif defined(__APPLE__)
+    // macOS: no memfd, and Apple Silicon pages are 16 KB, too coarse to protect the guest's 4 KB pages one by one.
+    // The whole space is read-write from the start (pages cost nothing until touched); the commit map below still
+    // says which guest pages exist. The main executable sits at 0x100000000, so the kernel picks the base.
+    void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    g_base = p == MAP_FAILED ? nullptr : static_cast<uint8_t*>(p);
+    int fd = -1;
+    if (g_base) {
+        char name[64];
+        std::snprintf(name, sizeof name, "/xbe-ram-%d", int(getpid()));
+        fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0) shm_unlink(name);
+    }
+    if (fd < 0 || ftruncate(fd, kMappedPhysical) ||
+        mmap(g_base + kContiguousBase, kMappedPhysical, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED ||
+        mmap(g_base + kWriteCombineBase, kMappedPhysical, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED)
+        g_base = nullptr;
 #else
     void* p = mmap(reinterpret_cast<void*>(0x100000000ull), size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     g_base = p == MAP_FAILED ? nullptr : static_cast<uint8_t*>(p);
@@ -88,6 +107,8 @@ bool Commit(uint32_t va, uint32_t size) {
         LOGE("memory: commit %08X+%X failed", first, uint32_t(end - first));
         return false;
     }
+#elif defined(__APPLE__)
+    // already read-write (Init)
 #else
     if (mprotect(g_base + first, size_t(end - first), PROT_READ | PROT_WRITE)) {
         LOGE("memory: commit %08X+%X failed", first, uint32_t(end - first));
@@ -105,6 +126,20 @@ void Decommit(uint32_t va, uint32_t size) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
 #ifdef _WIN32
     VirtualFree(g_base + first, size_t(end - first), MEM_DECOMMIT);
+#elif defined(__APPLE__)
+    // decommitted memory reads back as zeros once committed again: whole host pages are replaced with fresh ones
+    // (their memory returned), the parts of host pages at either end cleared
+    {
+        const uint64_t host = uint64_t(getpagesize());
+        uint64_t a = (first + host - 1) & ~(host - 1), b = end & ~(host - 1);
+        if (a < b) {
+            mmap(g_base + a, size_t(b - a), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+            if (a > first) std::memset(g_base + first, 0, size_t(a - first));
+            if (end > b) std::memset(g_base + b, 0, size_t(end - b));
+        } else {
+            std::memset(g_base + first, 0, size_t(end - first));
+        }
+    }
 #else
     madvise(g_base + first, size_t(end - first), MADV_DONTNEED);
     mprotect(g_base + first, size_t(end - first), PROT_NONE);

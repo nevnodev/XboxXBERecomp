@@ -2,9 +2,15 @@
 // the game folder may come from GAME_DIR instead
 #include <chrono>
 #include <csignal>
+#ifdef __linux__
 #include <sys/prctl.h>
+#endif
 #include <execinfo.h>
+#ifdef __APPLE__
+#include <sys/ucontext.h>  // <ucontext.h> wants _XOPEN_SOURCE there; only the signal context is read
+#else
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
@@ -27,9 +33,16 @@
 void OnCrash(int sig, siginfo_t* info, void* uc) {
     char line[160];
     auto* ctx = static_cast<ucontext_t*>(uc);
-    int n = std::snprintf(line, sizeof line, "crash: signal %d at %p, rip %llx, guest esp (rdi+16) %08x\n", sig, info->si_addr,
-                          (unsigned long long)ctx->uc_mcontext.gregs[REG_RIP],
-                          ctx->uc_mcontext.gregs[REG_RDI] ? *reinterpret_cast<const uint32_t*>(ctx->uc_mcontext.gregs[REG_RDI] + 16) : 0u);
+    // the host instruction, and the first argument register: the guest context in recompiled code
+#if defined(__APPLE__) && defined(__aarch64__)
+    unsigned long long pc = ctx->uc_mcontext->__ss.__pc, arg = ctx->uc_mcontext->__ss.__x[0];
+#elif defined(__APPLE__)
+    unsigned long long pc = ctx->uc_mcontext->__ss.__rip, arg = ctx->uc_mcontext->__ss.__rdi;
+#else
+    unsigned long long pc = ctx->uc_mcontext.gregs[REG_RIP], arg = ctx->uc_mcontext.gregs[REG_RDI];
+#endif
+    int n = std::snprintf(line, sizeof line, "crash: signal %d at %p, pc %llx, guest esp (arg0+16) %08x\n", sig, info->si_addr,
+                          pc, arg ? *reinterpret_cast<const uint32_t*>(arg + 16) : 0u);
     if (n > 0) (void)!write(2, line, size_t(n));
     void* frames[32];
     backtrace_symbols_fd(frames, backtrace(frames, 32), 2);
@@ -46,7 +59,9 @@ int main(int argc, char** argv) {
     sigaction(SIGBUS, &sa, nullptr);
     // XBE_PTRACER=1: any process may attach a debugger (Yama's ptrace_scope 1 lets only an ancestor), to read a hung
     // run's threads where starting it under gdb hides the hang
+#ifdef __linux__
     if (const char* e = std::getenv("XBE_PTRACER"); e && *e == '1') prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+#endif
     std::string game;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--instance") && i + 1 < argc) setenv("INSTANCE", argv[++i], 1);

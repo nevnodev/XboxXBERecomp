@@ -9,7 +9,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#if defined(__SSE2__) || defined(_M_X64)
 #include <smmintrin.h>
+#define XBE_SSE2 1
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -125,6 +128,7 @@ uint64_t CheckHash(const State& s, const std::vector<Range>& ranges) {
 }
 
 // a 16 byte value all zero, in SSE2 (_mm_testz_si128 is SSE4.1: a build without that target, Debug, failed)
+#if XBE_SSE2
 inline bool AllZero(__m128i v) { return _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_setzero_si128())) == 0xFFFF; }
 
 // equal bytes, 16 at a time: most of the state is compared on every draw
@@ -137,6 +141,10 @@ bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
     if (!AllZero(diff)) return false;
     return i == n || !std::memcmp(a + i, b + i, n - i);
 }
+#else
+// elsewhere (arm64) memcmp is vectorised already
+bool Same(const uint8_t* a, const uint8_t* b, size_t n) { return !std::memcmp(a, b, n); }
+#endif
 
 using Clock = std::chrono::steady_clock;
 uint64_t Ns(Clock::time_point t) { return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t).count()); }
@@ -468,6 +476,7 @@ private:
             // whole 64 byte pieces in one pass, stopping only at one that changed; the same pieces Delta would send
             size_t off = r.off, end = r.off + r.len;
             for (; off + 64 <= end; off += 64) {
+#if XBE_SSE2
                 const __m128i* a = reinterpret_cast<const __m128i*>(sent + off);
                 const __m128i* b = reinterpret_cast<const __m128i*>(now + off);
                 __m128i d = _mm_or_si128(_mm_or_si128(_mm_xor_si128(_mm_loadu_si128(a), _mm_loadu_si128(b)),
@@ -475,6 +484,9 @@ private:
                                          _mm_or_si128(_mm_xor_si128(_mm_loadu_si128(a + 2), _mm_loadu_si128(b + 2)),
                                                       _mm_xor_si128(_mm_loadu_si128(a + 3), _mm_loadu_si128(b + 3))));
                 if (!AllZero(d)) Send(off, now + off, 64);
+#else
+                if (std::memcmp(sent + off, now + off, 64)) Send(off, now + off, 64);
+#endif
             }
             if (off < end) Delta(sent + off, now + off, end - off);
         }
