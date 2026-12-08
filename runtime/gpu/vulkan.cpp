@@ -309,7 +309,12 @@ public:
     void Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects, uint32_t dst_points) override;
     void Present(const Surface& front) override;
     void Sync(uint32_t data, uint32_t size) override;
-    void SyncLate(uint32_t data) override { Sync(data, 0); }
+    // a no-wait lock: read back at once here (the D3D renderers hand a copy a frame or two old)
+    void SyncLate(uint32_t data) override {
+        static bool told = false;
+        if (!told) told = true, LOGR("vulkan: no-wait read-backs are read at once (%08X)", data);
+        Sync(data, 0);
+    }
     void Flush() override {}
     void SetGamma(const uint8_t* ramp) override {
         std::memcpy(ramp_, ramp, sizeof(ramp_));
@@ -1870,6 +1875,12 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
         }
     }
     stages.levels[stage] = tx.levels;
+    if (d.cube && !fi.depth) {  // a cube whose faces the GPU draws: not copied in yet (d3d11.cpp CopyCubeTargets)
+        static bool told = false;
+        for (uint32_t f = 0; f < 6 && !told; f++)
+            if (targets_.count(TargetMapKey(d.data + f * FaceSize(d), false)))
+                told = true, LOGR("vulkan: cube %08X has faces drawn on the GPU, not copied in yet", d.data);
+    }
     if (fi.depth) stages.info[stage].shadow = ShadowDepthKind(d.format);
     Transition(tx.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     return tx.img.view;
