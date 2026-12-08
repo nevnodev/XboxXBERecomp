@@ -13,6 +13,8 @@
 #include <vma/vk_mem_alloc.h>
 
 #include <SDL3/SDL.h>
+#include <imgui.h>
+#include <backends/imgui_impl_vulkan.h>
 #include <SDL3/SDL_metal.h>
 #ifdef __APPLE__
 #include <vulkan/vulkan_metal.h>
@@ -356,6 +358,14 @@ private:
     Img* render_colour_ = nullptr;
     Img* render_ds_ = nullptr;
     // Present's steps
+    void InitUi();
+    void RenderUi();
+    VkDescriptorPool ui_pool_ = VK_NULL_HANDLE;
+    bool ui_ = false;
+    std::chrono::steady_clock::time_point ui_t_ = std::chrono::steady_clock::now();
+    double fps_ = 0;
+    uint64_t fps_n_ = 0;
+    std::chrono::steady_clock::time_point fps_t_ = std::chrono::steady_clock::now();
     void ResizeSwap();
     void UploadGammaRamp();
     void BlitFrame(VkImageView frame);
@@ -472,6 +482,8 @@ private:
 VulkanBackend::~VulkanBackend() {
     if (!dev_) return;
     vkDeviceWaitIdle(dev_);
+    if (ui_) ImGui_ImplVulkan_Shutdown();
+    if (ui_pool_) vkDestroyDescriptorPool(dev_, ui_pool_, nullptr);
     for (auto& f : frames_) {
         for (Img& i : f.garbage) Free(i);
         for (auto& [b, a] : f.buffers) vmaDestroyBuffer(vma_, b, a);
@@ -504,6 +516,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     scale_ = app::RenderScale(guest_h_);
     if (!CreateInstance() || !PickDevice() || !CreateDevice() || !CreateSwapchain() || !CreateFixed()) return false;
     BeginCommands();
+    InitUi();
     LOGR("vulkan: drawing renderer, %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
     return true;
 }
@@ -2117,9 +2130,16 @@ void VulkanBackend::Present(const Surface& front) {
         return v;
     }();
     bool snap = std::find(snaps.begin(), snaps.end(), presents_ + 1) != snaps.end();
-    if (t && (app::TakeScreenshotRequest() || snap)) {
+    // XBE_VK_SNAP_GAME=1: the title's frame alone, at render scale; else the window as shown, the settings window too
+    static const bool game_only = [] {
+        const char* e = std::getenv("XBE_VK_SNAP_GAME");
+        return e && *e == '1';
+    }();
+    bool shot = app::TakeScreenshotRequest() || snap;
+    if (t && shot && game_only) {
         std::vector<uint8_t> px;
         if (ReadBack(t->img, t->w, t->h, px)) app::SaveScreenshot(std::move(px), t->w, t->h);
+        shot = false;
     }
     if (t) Transition(t->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     Frame& f = F();
@@ -2153,7 +2173,29 @@ void VulkanBackend::Present(const Surface& front) {
         render_ds_ = nullptr;
     }
     if (t) BlitFrame(t->img.view);
+    RenderUi();
     EndRender();
+    // a screenshot of the window: the back buffer copied out with the frame, read once the frame is done
+    VkBuffer shot_buf = VK_NULL_HANDLE;
+    VmaAllocation shot_alloc = nullptr;
+    VmaAllocationInfo shot_info{};
+    if (shot) {
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size = VkDeviceSize(bb_w_) * bb_h_ * 4;
+        bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VmaAllocationCreateInfo aci{};
+        aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        aci.usage = VMA_MEMORY_USAGE_AUTO;
+        if (vmaCreateBuffer(vma_, &bi, &aci, &shot_buf, &shot_alloc, &shot_info) == VK_SUCCESS) {
+            Transition(bb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkBufferImageCopy c{};
+            c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            c.imageExtent = {bb_w_, bb_h_, 1};
+            vkCmdCopyImageToBuffer(f.cmd, bb.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot_buf, 1, &c);
+        } else {
+            shot_buf = VK_NULL_HANDLE;
+        }
+    }
     Transition(bb, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     vkEndCommandBuffer(f.cmd);
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -2174,6 +2216,13 @@ void VulkanBackend::Present(const Surface& front) {
     pi.pSwapchains = &swap_;
     pi.pImageIndices = &index;
     VkResult pr = vkQueuePresentKHR(queue_, &pi);
+    if (shot_buf) {
+        vkWaitForFences(dev_, 1, &f.fence, VK_TRUE, UINT64_MAX);
+        vmaInvalidateAllocation(vma_, shot_alloc, 0, VK_WHOLE_SIZE);
+        const uint8_t* p = static_cast<const uint8_t*>(shot_info.pMappedData);
+        app::SaveScreenshot(std::vector<uint8_t>(p, p + size_t(bb_w_) * bb_h_ * 4), bb_w_, bb_h_);
+        vmaDestroyBuffer(vma_, shot_buf, shot_alloc);
+    }
     // suboptimal alone (a Mac reports it while the window is on a scaled display) keeps the chain: ResizeSwap remakes it
     // when the window's size changes
     if (pr == VK_ERROR_OUT_OF_DATE_KHR) swap_stale_ = true;
@@ -2205,6 +2254,65 @@ void VulkanBackend::Present(const Surface& front) {
         }
     }
     ApplySettings();
+}
+
+// the settings window, the frame counter and a title's own ImGui (GameInfo::ui), drawn over the frame shown
+void VulkanBackend::InitUi() {
+    if (!ImGui::GetCurrentContext()) return;  // a host without the settings window
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16};
+    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr,
+                                  VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, 16, 1, &size};
+    if (vkCreateDescriptorPool(dev_, &pi, nullptr, &ui_pool_) != VK_SUCCESS) return;
+    ImGui_ImplVulkan_InitInfo ii{};
+    ii.Instance = instance_;
+    ii.PhysicalDevice = gpu_;
+    ii.Device = dev_;
+    ii.QueueFamily = family_;
+    ii.Queue = queue_;
+    ii.DescriptorPool = ui_pool_;
+    ii.MinImageCount = 2;
+    ii.ImageCount = uint32_t(std::max<size_t>(swap_images_.size(), 2));
+    ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.UseDynamicRendering = true;
+    static const VkFormat colour = kBgra;
+    ii.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+    ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &colour;
+    std::lock_guard lock(app::UiLock());
+    ui_ = ImGui_ImplVulkan_Init(&ii);
+    if (!ui_) LOGE("vulkan: the settings window could not start");
+}
+
+void VulkanBackend::RenderUi() {
+    // frames a second for the counter (Settings::show_fps)
+    fps_n_++;
+    auto now = std::chrono::steady_clock::now();
+    if (double el = std::chrono::duration<double>(now - fps_t_).count(); el >= 0.5) {
+        fps_ = fps_n_ / el;
+        fps_n_ = 0;
+        fps_t_ = now;
+    }
+    if (!ui_ || !rendering_) return;
+    std::lock_guard lock(app::UiLock());
+    // the SDL backend's NewFrame asks AppKit for the mouse, which macOS allows on the window thread only: the size
+    // and time are set here, the events come from the host's loop (ImGui_ImplSDL3_ProcessEvent)
+    ImGuiIO& io = ImGui::GetIO();
+    auto* win = static_cast<SDL_Window*>(app::Window());
+    int w = 0, h = 0;
+    SDL_GetWindowSize(win, &w, &h);
+    io.DisplaySize = ImVec2(float(std::max(w, 1)), float(std::max(h, 1)));
+    io.DisplayFramebufferScale = ImVec2(w ? float(bb_w_) / float(w) : 1.0f, h ? float(bb_h_) / float(h) : 1.0f);
+    io.DeltaTime = std::max(1e-4f, std::chrono::duration<float>(now - ui_t_).count());
+    ui_t_ = now;
+    app::FeedPad();
+    ImGui_ImplVulkan_NewFrame();
+    ImGui::NewFrame();
+    app::DrawHud(fps_);
+    app::DrawOverlay();
+    if (app::kGame.ui) app::kGame.ui(fps_);
+    ImGui::Render();
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), F().cmd);
+    bound_pipeline_ = VK_NULL_HANDLE;
 }
 
 void VulkanBackend::ApplySettings() {

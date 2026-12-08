@@ -5,6 +5,9 @@
 
 #include <SDL3/SDL.h>
 
+#include <imgui.h>
+#include <backends/imgui_impl_sdl3.h>
+
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -99,6 +102,11 @@ void Key(const SDL_KeyboardEvent& k) {
     if (!vk) return;
     {
         std::lock_guard lock(UiLock());
+        // F1 opens and closes the settings window, as on Windows; a key binding it waits for takes the next key
+        if (k.down && !k.repeat && vk == VK_F1) {
+            ToggleOverlay();
+            return;
+        }
         if (k.down && OverlayKey(vk)) return;
     }
     uint32_t msg = k.down ? (alt ? WM_SYSKEYDOWN : WM_KEYDOWN) : WM_KEYUP;
@@ -137,10 +145,23 @@ void Text(const char* utf8) {
 
 // the main thread's loop: SDL's events, until the window closes or the game quits
 void Run() {
+    // XBE_OPEN_SETTINGS=s (tests): the settings window opens s seconds in, as F1 does
+    const char* open_env = std::getenv("XBE_OPEN_SETTINGS");
+    auto open_at = std::chrono::steady_clock::now() + std::chrono::seconds(open_env ? std::atoi(open_env) : 0);
+    bool open_pending = open_env && *open_env;
     for (;;) {
+        if (open_pending && std::chrono::steady_clock::now() >= open_at) {
+            open_pending = false;
+            std::lock_guard lock(UiLock());
+            ToggleOverlay();
+        }
         SDL_Event e;
         if (!SDL_WaitEventTimeout(&e, 50)) continue;
         do {
+            if (ImGui::GetCurrentContext()) {
+                std::lock_guard lock(UiLock());
+                ImGui_ImplSDL3_ProcessEvent(&e);
+            }
             switch (e.type) {
                 case SDL_EVENT_QUIT:
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -394,6 +415,17 @@ int main(int argc, char** argv) {
     SDL_ShowWindow(app::g_window);
     SDL_StartTextInput(app::g_window);  // characters for a title's on-screen keyboard (WM_CHAR)
     SDL_RaiseWindow(app::g_window);
+
+    // the settings window's ImGui: events from this thread (Run), frames drawn by the renderer (gpu/vulkan.cpp)
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    }
+    app::OverlayInit();
+    ImGui_ImplSDL3_InitForVulkan(app::g_window);
 
     input::Init();
     if (app::kGame.window) app::kGame.window(app::g_window);

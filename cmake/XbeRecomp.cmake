@@ -95,8 +95,13 @@ set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
 elseif(XBE_SDL_HOST)
+    # the settings window: drawn by the Vulkan renderer, fed SDL's events by the host
     set(XBE_IMGUI_SOURCES ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
-        ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+    # ImGui 1.91.0's SDL3 backend predates SDL 3.2's renames (SDL_TRUE and the like)
+    set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp PROPERTIES
+        COMPILE_DEFINITIONS SDL_ENABLE_OLD_NAMES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 else()
     set(XBE_IMGUI_SOURCES)
 endif()

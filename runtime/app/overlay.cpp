@@ -497,18 +497,29 @@ void Graphics(Settings& s) {
     if (RowCheck("Low latency", &s.low_latency, "Applies at the next start. Holds one finished frame instead of several: less input lag, but a slow frame costs more.")) Save();
     if (RowCheck("Show frames a second", &s.show_fps)) Save();
     if (kGame.sharpen_2d && RowCheck("Sharp text and HUD", &s.sharp_2d)) Save();
+#ifdef _WIN32  // the renderer choice is Direct3D 12 or 11; elsewhere it is Vulkan
     int renderer = int(s.renderer % 2);
     const char* renderers[] = {"Direct3D 12", "Direct3D 11"};
     if (RowChoice("Renderer", &renderer, renderers, 2, "Applies at the next start; Direct3D 11 for GPUs or drivers where 12 runs badly.")) {
         s.renderer = uint32_t(renderer);
         Save();
     }
+#endif
 }
 
 void General(Settings& s) {
     if (RowCheck("Pause when the window is not in front", &s.pause_unfocused,
                  "The game and its sound stop while another window is in front, and carry on when you return."))
         Save();
+    // a game's built-in screen reader (Settings::screen_reader)
+    static const char* const kReader[] = {"Automatic", "On", "Off"};
+    int reader = s.screen_reader == "on" ? 1 : s.screen_reader == "off" ? 2 : 0;
+    if (RowChoice("Screen reader", &reader, kReader, 3,
+                  "Reads the game's menus aloud. Automatic: on while a screen reader runs (VoiceOver on a Mac). "
+                  "Applies at the next start.")) {
+        s.screen_reader = reader == 1 ? "on" : reader == 2 ? "off" : "auto";
+        Save();
+    }
 }
 
 void Language(Settings& s) {
@@ -941,14 +952,20 @@ bool OverlayKey(uint16_t vk) {
 void OverlayInit() {
     ImGuiIO& io = ImGui::GetIO();
     // Tahoma, as classic Steam, at the size the desktop's height wants; the default font on a machine without it
+#ifdef __APPLE__  // macOS carries Tahoma among its supplemental fonts
+    std::filesystem::path fonts = "/System/Library/Fonts/Supplemental";
+    const std::filesystem::path regular = fonts / "Tahoma.ttf", bold = fonts / "Tahoma Bold.ttf";
+#else
     wchar_t dir[MAX_PATH];
     UINT len = GetWindowsDirectoryW(dir, MAX_PATH);
     std::filesystem::path fonts = std::filesystem::path(std::wstring(dir, len)) / L"Fonts";
+    const std::filesystem::path regular = fonts / L"tahoma.ttf", bold = fonts / L"tahomabd.ttf";
+#endif
     float px = std::round(kBaseFont * std::max(1.0f, float(Desktop().height) / 720.0f));
     std::error_code ec;
-    if (std::filesystem::exists(fonts / L"tahoma.ttf", ec)) io.Fonts->AddFontFromFileTTF((fonts / L"tahoma.ttf").string().c_str(), px);
+    if (std::filesystem::exists(regular, ec)) io.Fonts->AddFontFromFileTTF(regular.string().c_str(), px);
     if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
-    if (std::filesystem::exists(fonts / L"tahomabd.ttf", ec)) g_bold = io.Fonts->AddFontFromFileTTF((fonts / L"tahomabd.ttf").string().c_str(), px);
+    if (std::filesystem::exists(bold, ec)) g_bold = io.Fonts->AddFontFromFileTTF(bold.string().c_str(), px);
 }
 
 namespace {
