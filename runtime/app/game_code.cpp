@@ -25,6 +25,7 @@
 #include "app/app.h"
 #include "core/input.h"
 #include "core/log.h"
+#include "core/speech.h"
 #include "hook_exports.h"
 #include "image_symbols.h"
 #include "kernel/disc.h"
@@ -630,6 +631,40 @@ void PollController(HWND hwnd) {
     else if (pressed & XINPUT_GAMEPAD_B) CloseWindowWith(hwnd, false);
 }
 
+// for screen reader users (core/speech: NVDA), who hear the window only when it takes the focus: each stage as it
+// starts, the percentage every quarter of the build while the window is in front, and always that the game is built
+void Announce(HWND hwnd) {
+    static int last_stage = -1, last_quarter = 0;
+    int stage = int(g_progress.stage.load());
+    std::wstring say;
+    if (stage != last_stage) {
+        last_stage = stage;
+        last_quarter = 0;
+        if (g_progress.stage == Stage::Ready)
+            say = L"Your game is built. Enter or A starts it, Escape or B leaves.";
+        else if (g_progress.stage == Stage::Compiling)  // nothing to say when every file is already built
+            say = g_progress.files_total ? L"Building the game, " + std::to_wstring(g_progress.files_total.load()) + L" files."
+                                         : std::wstring();
+        else
+            say = StageText() + L".";
+    } else if (g_progress.stage == Stage::Compiling && GetForegroundWindow() == hwnd) {
+        int quarter = int(Fraction() * 4.0f);
+        if (quarter > last_quarter && quarter < 4) {
+            last_quarter = quarter;
+            std::wstring left = TimeLeftText();  // not "Working out the time left"
+            say = std::to_wstring(quarter * 25) + L" percent.";
+            if (left.rfind(L"Working", 0) != 0) say += L" " + left + L".";
+        }
+    }
+    if (say.empty()) return;
+    int n = WideCharToMultiByte(CP_UTF8, 0, say.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return;
+    std::string utf8(size_t(n - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, say.c_str(), -1, utf8.data(), n, nullptr, nullptr);
+    LOGR("Game code: said \"%s\"", utf8.c_str());
+    speech::Say(utf8);
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     bool ready = g_progress.stage == Stage::Ready;
     switch (msg) {
@@ -641,6 +676,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             InvalidateRect(hwnd, nullptr, FALSE);
             PollController(hwnd);
+            Announce(hwnd);
             return 0;
         case WM_LBUTTONUP:
             OnClick(hwnd, lp);
