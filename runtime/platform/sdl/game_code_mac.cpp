@@ -29,6 +29,7 @@
 
 #include "app/app.h"
 #include "core/log.h"
+#include "core/speech.h"
 #include "image_symbols.h"
 
 extern char** environ;
@@ -173,6 +174,7 @@ bool Build(const std::vector<uint8_t>& xbe, const std::string& stamp) {
     const std::string title = SDL_GetWindowTitle(static_cast<SDL_Window*>(Window()));
     // 1: the player's xbe to C++
     SetTitle(title + " - reading your disc's code");
+    speech::Say("Preparing the game from your disc. Reading its code.");  // VoiceOver, as the Windows build window
     const fs::path work = WorkDir();
     std::ofstream(work / IMAGE_XBE, std::ios::binary).write(reinterpret_cast<const char*>(xbe.data()), std::streamsize(xbe.size()));
     if (Run({(CompilerDir() / "xbe_recomp").string(), config.string(), (work / IMAGE_XBE).string(), work.string(), "--xdk",
@@ -203,7 +205,10 @@ bool Build(const std::vector<uint8_t>& xbe, const std::string& stamp) {
         if (rc != 0) return false;
         fs::rename(work / (name + ".o.tmp"), work / (name + ".o"), ec);
         done++;
-        SetTitle(title + " - preparing the game, " + std::to_string(done * 100 / std::max<size_t>(jobs.size(), 1)) + "%");
+        const size_t percent = done * 100 / std::max<size_t>(jobs.size(), 1);
+        SetTitle(title + " - preparing the game, " + std::to_string(percent) + "%");
+        static size_t said = 0;  // every quarter
+        if (percent / 25 > said / 25 && percent < 100) said = percent, speech::Say("Building, " + std::to_string(percent / 25 * 25) + " percent.");
         return !ec;
     };
     while (next < jobs.size() || !running.empty()) {
@@ -257,6 +262,7 @@ bool Build(const std::vector<uint8_t>& xbe, const std::string& stamp) {
     if (Run(link, work) != 0) return Fail("Linking the game's code failed.");
     std::ofstream(StampFile()) << stamp << "\n";
     SetTitle(title);
+    speech::Say("The game is ready.");
     LOGR("Game code: built %s", CodeDylib().string().c_str());
     return true;
 }
