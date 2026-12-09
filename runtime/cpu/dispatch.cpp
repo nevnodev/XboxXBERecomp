@@ -17,6 +17,10 @@
 #include <unordered_set>
 #include <vector>
 
+#ifdef XBE_GAME_DYLIB
+#include <dlfcn.h>
+#endif
+
 #include "core/log.h"
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
@@ -53,8 +57,8 @@ namespace {
 std::vector<X86Func*> g_table;  // one slot per code byte
 std::vector<bool> g_continuation;
 uint32_t g_lo = 0, g_hi = 0;
-#ifdef XBE_GAME_DLL
-// the recompiled code's tables, exported by the game code DLL
+#if defined(XBE_GAME_DLL) || defined(XBE_GAME_DYLIB)
+// the recompiled code's tables, exported by the game code DLL (macOS: dylib)
 const X86FuncMapping* g_mappings = nullptr;
 const uint32_t* g_continuations = nullptr;
 uint32_t g_entry = 0;
@@ -97,11 +101,33 @@ bool Load(const std::filesystem::path& dll) {
 }
 #endif
 
+#ifdef XBE_GAME_DYLIB
+// the game code dylib (platform/sdl/game_code_mac.cpp built it): loaded into the process's namespace, so its weak
+// functions give way to the executable's overrides and its calls into the runtime find the executable's exports
+bool Load(const std::filesystem::path& dylib) {
+    void* m = dlopen(dylib.c_str(), RTLD_NOW | RTLD_GLOBAL);
+    if (!m) {
+        LOGE("dispatch: %s", dlerror());
+        return false;
+    }
+    g_mappings = reinterpret_cast<const X86FuncMapping*>(dlsym(m, "X86FuncMappings"));
+    g_continuations = reinterpret_cast<const uint32_t*>(dlsym(m, "X86Continuations"));
+    auto* lo = reinterpret_cast<const uint32_t*>(dlsym(m, "X86CodeBase"));
+    auto* hi = reinterpret_cast<const uint32_t*>(dlsym(m, "X86CodeEnd"));
+    auto* entry = reinterpret_cast<const uint32_t*>(dlsym(m, "X86EntryPoint"));
+    if (!g_mappings || !g_continuations || !lo || !hi || !entry) return false;
+    g_lo = *lo;
+    g_hi = *hi;
+    g_entry = *entry;
+    return true;
+}
+#endif
+
 uint32_t EntryPoint() { return g_entry; }
 bool InCode(uint32_t va) { return va >= g_lo && va < g_hi; }
 
 void Init() {
-#ifndef XBE_GAME_DLL
+#if !defined(XBE_GAME_DLL) && !defined(XBE_GAME_DYLIB)
     g_lo = X86CodeBase;
     g_hi = X86CodeEnd;
 #endif
@@ -277,6 +303,18 @@ void x86_priv(X86Context& ctx, uint32_t va, const char* what) {
 }
 
 // the guest measured time against a 733.33 MHz time stamp counter
+#ifdef X86_GAME_DYLIB_HOST
+// the executable's override first, as dyld binds the code's calls
+void* x86_code_symbol(const char* name) {
+    void* p = dlsym(RTLD_DEFAULT, name);
+    if (!p) {
+        LOGE("dispatch: %s is not in the game code", name);
+        std::abort();
+    }
+    return p;
+}
+#endif
+
 uint64_t x86_rdtsc() {
     using namespace std::chrono;
     static const auto start = steady_clock::now();

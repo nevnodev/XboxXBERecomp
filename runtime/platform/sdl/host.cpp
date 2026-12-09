@@ -342,9 +342,11 @@ void SaveScreenshot(std::vector<uint8_t> bgra, uint32_t w, uint32_t h) {
     SDL_DestroySurface(s);
 }
 
-// no game code DLL off Windows: the code is linked in
+#ifndef XBE_GAME_DYLIB  // otherwise platform/sdl/game_code_mac.cpp builds the code on the player's Mac
+// the code linked in (a developer's build)
 bool PrepareGameCode(const GameFiles&) { return true; }
 int PrepareGameCodeHeadless(const GameFiles&) { return 0; }
+#endif
 
 }  // namespace app
 
@@ -415,6 +417,8 @@ int main(int argc, char** argv) {
     }
     app::ApplyNow();
     SDL_ShowWindow(app::g_window);
+    // the game's code: built from the player's disc at the first start (game_code_mac.cpp), else linked in
+    if (!app::PrepareGameCode(game)) return 1;
     SDL_StartTextInput(app::g_window);  // characters for a title's on-screen keyboard (WM_CHAR)
     SDL_RaiseWindow(app::g_window);
 

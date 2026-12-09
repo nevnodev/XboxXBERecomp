@@ -33,6 +33,14 @@ extern "C" __attribute__((used)) inline int _fltused = 0;
 #elif defined(XBE_GAME_DLL)
 #define X86_HOST_API __declspec(dllexport)
 #define X86_HOST_EXPORT __declspec(dllexport)
+#elif defined(XBE_GAME_DYLIB)
+// macOS: the code is a dylib the first start builds on the player's Mac (platform/sdl/game_code_mac.cpp), linked
+// against this executable's exports. The executable's overrides are weak like the code's functions, so dyld takes
+// the executable's, loaded first, for every call and table entry of the code; a recompiled function the executable
+// calls is looked up when first called, the code being loaded after the executable starts
+#define X86_HOST_API
+#define X86_HOST_EXPORT __attribute__((weak, visibility("default")))
+#define X86_GAME_DYLIB_HOST 1
 #else
 // the generated code links into the executable: the launcher's whole build, and the headless harness
 #define X86_HOST_API
@@ -42,7 +50,16 @@ extern "C" __attribute__((used)) inline int _fltused = 0;
 #endif
 
 #define X86_FUNC(name) extern "C" X86_HOST_EXPORT void name(X86Context& __restrict ctx, uint8_t* base)
+#ifdef X86_GAME_DYLIB_HOST
+void* x86_code_symbol(const char* name);  // cpu/dispatch.cpp: the loaded code's (or an override's) function
+#define X86_EXTERN_FUNC(name)                                                                              \
+    [[maybe_unused]] static void name(X86Context& __restrict ctx, uint8_t* base) {                         \
+        static auto* fn = reinterpret_cast<void (*)(X86Context&, uint8_t*)>(x86_code_symbol(#name));      \
+        fn(ctx, base);                                                                                     \
+    }
+#else
 #define X86_EXTERN_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
+#endif
 // [xbe] trace: logs the caller and arguments on entry, eax on return
 #define X86_TRACED_FUNC(name, impl, va)                                       \
     extern "C" void name##_traced(X86Context& __restrict ctx, uint8_t* base) { \

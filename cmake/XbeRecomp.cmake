@@ -81,6 +81,8 @@ target_link_libraries(xbe_symbols PRIVATE Zydis tomlplusplus::tomlplusplus)
 # the headless harness's renderer until a native backend exists; off, macOS and Linux build the headless harness's host
 if(APPLE)
     option(XBE_SDL_HOST "macOS and Linux: the SDL window host instead of the headless one" ON)
+    # the game's code built on the player's Mac at the first start, so a shared app holds none of it; off, it is linked in
+    option(XBE_MAC_GAME_DYLIB "macOS: the game code a dylib the first start builds" ON)
 else()
     option(XBE_SDL_HOST "macOS and Linux: the SDL window host instead of the headless one" OFF)
 endif()
@@ -194,6 +196,36 @@ function(xbe_mac_bundle target)
         VERBATIM)
 endfunction()
 
+# XBE_MAC_GAME_DYLIB: the recompiled code left out of the executable, which exports the runtime and its overrides
+# (weak, cpu/x86_ops.h) to the dylib the first start builds; the app carries what that build needs in
+# Contents/Resources/compiler: xbe_recomp, the game's configs, the XDK layouts and the headers the code includes
+function(xbe_mac_game_dylib target config gen_sources)
+    get_target_property(sources ${target} SOURCES)
+    list(REMOVE_ITEM sources ${gen_sources})
+    set_target_properties(${target} PROPERTIES SOURCES "${sources}")
+    target_compile_definitions(${target} PRIVATE XBE_GAME_DYLIB)
+    target_link_options(${target} PRIVATE -Wl,-export_dynamic)
+    set(app $<TARGET_BUNDLE_CONTENT_DIR:${target}>/Resources/compiler)
+    file(GLOB configs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/config/*.toml)
+    file(GLOB layouts CONFIGURE_DEPENDS ${XBE_SDK_DIR}/xdk/*/layout.toml)
+    set(copy_layouts)
+    foreach(layout ${layouts})
+        get_filename_component(dir ${layout} DIRECTORY)
+        get_filename_component(build ${dir} NAME)
+        list(APPEND copy_layouts COMMAND ${CMAKE_COMMAND} -E make_directory ${app}/xdk/${build}
+             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${layout} ${app}/xdk/${build})
+    endforeach()
+    add_dependencies(${target} xbe_recomp)
+    add_custom_command(TARGET ${target} PRE_LINK
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${app}/config ${app}/include/cpu
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:xbe_recomp> ${app}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${configs} ${app}/config
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_SDK_DIR}/runtime/cpu/x86_ops.h ${XBE_SDK_DIR}/runtime/cpu/x86_context.h
+                ${app}/include/cpu
+        ${copy_layouts}
+        VERBATIM)
+endfunction()
+
 # One executable per recompiled image: its code from config/<config> (partitions as that config sets them),
 # the SDK runtime, XBE_HOST_SOURCES shared by every image of the game, and src/<game_dir> hooks only this image has.
 function(add_xbe_image_dll target xbe config partitions game_dir)
@@ -295,6 +327,9 @@ function(add_xbe_image target xbe config partitions game_dir)
         target_include_directories(${target} BEFORE PRIVATE ${XBE_SDK_DIR}/runtime/platform/sdl)
         target_include_directories(${target} PRIVATE ${XBE_SDK_DIR}/harness ${XBE_SDK_DIR}/harness/compat)
         target_compile_definitions(${target} PRIVATE XBE_SDL_HOST XBE_RAW_VERTICES=0 XBE_RENDER_THREAD=0)
+        if(APPLE AND XBE_MAC_GAME_DYLIB)
+            xbe_mac_game_dylib(${target} ${config} "${GEN_SOURCES}")
+        endif()
         target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus SDL3::SDL3-static Threads::Threads
             Vulkan::Vulkan ${XBE_DXCOMPILER})
         target_include_directories(${target} SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS})
