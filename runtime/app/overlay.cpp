@@ -516,8 +516,8 @@ void General(Settings& s) {
     int reader = s.screen_reader == "on" ? 1 : s.screen_reader == "off" ? 2 : 0;
     if (RowChoice("Screen reader", &reader, kReader, 3,
 #ifdef _WIN32
-                  "Reads the game's menus aloud. Automatic: off for now; the fn2-access add-on reads them. "
-                  "Applies at the next start.")) {
+                  "Reads the game's menus aloud through NVDA. Automatic: on while NVDA runs. With the fn2-access "
+                  "add-on installed, the add-on reads them instead. Applies at the next start.")) {
 #else
                   "Reads the game's menus aloud. Automatic: on while VoiceOver runs. Applies at the next start.")) {
 #endif
