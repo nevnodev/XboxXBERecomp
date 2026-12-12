@@ -159,6 +159,7 @@ void SetTitle(const std::string& text) {
 bool Fail(const std::string& what) {
     LOGE("Game code: %s", what.c_str());
     std::string text = what + "\n\nThe details are in logs/compile.log beside the app.";
+    if (std::getenv("XBE_QUIET_BUILD")) return false;  // tests: no box left waiting for a click
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Fight Night Round 2", text.c_str(),
                              static_cast<SDL_Window*>(Window()));
     return false;
