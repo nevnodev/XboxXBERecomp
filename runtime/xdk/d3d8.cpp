@@ -394,6 +394,7 @@ constexpr bool kVBlank = XDK_CDevice_VBlankCount != xdk::kUnknown && XDK_CDevice
 
 // when the last vertical blank began (steady clock nanoseconds), for the raster position
 std::atomic<int64_t> g_vblank_time{0};
+std::mutex g_vblank_lock;  // a blank's count, event and callbacks, whole (VBlankLock)
 
 // what the library's vertical blank interrupt leaves for the title: count, event, callback
 void VerticalBlank(X86Context& ctx) {
@@ -404,6 +405,7 @@ void VerticalBlank(X86Context& ctx) {
     for (;;) {
         next = std::max(next + period, clock::now());
         std::this_thread::sleep_until(next);
+        std::unique_lock<std::mutex> whole(g_vblank_lock);
         uint32_t count = Dev(XDK_CDevice_VBlankCount) + 1, swaps = Dev(kDevSwapCount);
         SetDev(XDK_CDevice_VBlankCount, count);
         g_vblank_time = clock::now().time_since_epoch().count();
@@ -430,6 +432,7 @@ void VerticalBlank(X86Context& ctx) {
                 CallGuest(ctx, callback, {swap_data});
             }
         shown = swaps;
+        whole.unlock();
         // the title clears the event in its own memory before a wait, which the host object does not see
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         ResetEvent(*event);
@@ -445,6 +448,7 @@ void SetFrameBlend(float weight, bool new_image) {
 
 gpu::State& State() { return g_state; }
 std::recursive_mutex& Lock() { return g_lock; }
+std::mutex& VBlankLock() { return g_vblank_lock; }
 
 struct HostState {
     gpu::State state;

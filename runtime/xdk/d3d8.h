@@ -8,6 +8,7 @@ namespace d3d {
 
 gpu::State& State();
 std::recursive_mutex& Lock();
+std::mutex& VBlankLock();  // held through each vertical blank's count, event and title callbacks
 // a line from the title's code into the XBE_FRAMELOG file while one is being written
 void FrameLogNote(const char* text);
 // the next frame shown is blended: this much of its image over the last image, and whether the image is a new one
