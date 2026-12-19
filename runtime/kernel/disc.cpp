@@ -1,6 +1,7 @@
 #include "kernel/disc.h"
 
 #include "core/log.h"
+#include "kernel/memory.h"
 
 #include <algorithm>
 #include <atomic>
@@ -79,6 +80,7 @@ uint32_t Disc::ReadAt(uint64_t at, void* out, uint32_t len) const {
         o.OffsetHigh = DWORD(from >> 32);
         o.hEvent = event;
         DWORD got = 0;
+        mem::HostWrites(static_cast<uint8_t*>(out) + done, len - done);
         bool ok = (ReadFile(HANDLE(file_), static_cast<uint8_t*>(out) + done, len - done, nullptr, &o) ||
                    GetLastError() == ERROR_IO_PENDING) &&
                   GetOverlappedResult(HANDLE(file_), &o, &got, TRUE);

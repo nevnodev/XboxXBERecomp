@@ -320,6 +320,7 @@ KERNEL_EXPORT(99, KeDelayExecutionThread, 3) {
     bool alertable = a[1] & 0xFF;
     Thread* t = Current();
     if (alertable && t && RunApcs(*t)) return kUserApc;
+    QuietScope quiet;
     int64_t deadline = ToDeadline(interval);
     auto now = [] {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -922,6 +923,7 @@ KERNEL_EXPORT(140, KeResumeThread, 1) {
 KERNEL_EXPORT(92, KeAlertResumeThread, 1) { return kimpl_KeResumeThread(ctx, a); }
 
 KERNEL_EXPORT(238, NtYieldExecution, 0) {
+    QuietScope quiet;
     SuspendPoint();
     std::this_thread::yield();
     return kSuccess;

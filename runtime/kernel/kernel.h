@@ -157,6 +157,9 @@ struct Thread : Object {
     std::deque<std::array<uint32_t, 4>> apcs;  // routine, arg1, arg2, arg3
     std::condition_variable resume_cv;
     X86Context* ctx = nullptr;
+    // inside a kernel wait, delay or yield (HoldOthers): > 0, with the guest esp and return address of that call
+    std::atomic<int> quiet{0};
+    uint32_t quiet_esp = 0, quiet_ret = 0;
     Thread() : Object(ObjType::Thread) {}
 };
 using ThreadRef = std::shared_ptr<Thread>;
@@ -182,6 +185,19 @@ void StartThread(ThreadRef t);
 void Resume(Thread& t);
 uint32_t Suspend(Thread& t);  // previous count; another thread stops at its next kernel wait, delay or yield
 void SuspendPoint();           // blocks the current thread while it is suspended
+// a kernel wait, delay or yield the current thread is in, for HoldOthers (ends at a SuspendPoint)
+struct QuietScope {
+    QuietScope();
+    ~QuietScope();
+};
+// every other guest thread stopped inside a kernel wait, delay or yield (a research tool: a rewind of the guest's memory
+// needs them where they hold nothing); false if one is not there within timeout_ms (all let go again). What each was
+// in: guest thread id, esp and return address of its kernel call
+struct Held {
+    uint32_t id, esp, ret;
+};
+bool HoldOthers(int timeout_ms, std::vector<Held>& held);
+void ReleaseOthers();
 bool RunApcs(Thread& t);
 void QueueApc(Thread& t, uint32_t routine, uint32_t a1, uint32_t a2, uint32_t a3);
 std::vector<ThreadRef> Threads();

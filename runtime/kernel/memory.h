@@ -26,6 +26,12 @@ constexpr uint32_t kMemCommit = 0x1000, kMemReserve = 0x2000, kMemDecommit = 0x4
 
 bool Init();
 uint8_t* Base();
+// a tool watching guest writes with page protection (a game's research hook) is told before the host itself writes
+// guest memory (disc and file reads), which would otherwise fail on a protected page instead of faulting
+extern void (*g_host_writes)(void* host, size_t size);
+inline void HostWrites(void* host, size_t size) {
+    if (g_host_writes) g_host_writes(host, size);
+}
 bool Commit(uint32_t va, uint32_t size);
 void Decommit(uint32_t va, uint32_t size);
 bool IsCommitted(uint32_t va);

@@ -249,6 +249,59 @@ uint32_t Suspend(Thread& t) {
     return prev;
 }
 
+QuietScope::QuietScope() {
+    Thread* t = Current();
+    if (!t) return;
+    if (t->quiet.load() == 0 && t->ctx) {
+        t->quiet_esp = t->ctx->esp;
+        t->quiet_ret = R32(t->ctx->esp);
+    }
+    t->quiet++;
+}
+QuietScope::~QuietScope() {
+    Thread* t = Current();
+    if (!t) return;
+    SuspendPoint();
+    t->quiet--;
+}
+
+namespace {
+std::mutex g_hold_lock;
+std::vector<ThreadRef> g_held;
+}  // namespace
+
+bool HoldOthers(int timeout_ms, std::vector<Held>& held) {
+    std::lock_guard<std::mutex> lock(g_hold_lock);
+    held.clear();
+    Thread* me = Current();
+    for (auto& t : Threads())
+        if (t.get() != me && t->ctx) {
+            t->suspend++;
+            g_held.push_back(t);
+        }
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    for (;;) {
+        bool all = true;
+        for (auto& t : g_held)
+            if (t->quiet.load() <= 0) all = false;
+        if (all) break;
+        if (std::chrono::steady_clock::now() >= until) {
+            for (auto& t : g_held) Resume(*t);
+            g_held.clear();
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    for (auto& t : g_held) held.push_back({t->id, t->quiet_esp, t->quiet_ret});
+    return true;
+}
+
+void ReleaseOthers() {
+    std::lock_guard<std::mutex> lock(g_hold_lock);
+    for (auto& t : g_held) Resume(*t);
+    g_held.clear();
+}
+
 void SuspendPoint() {
     Thread* t = Current();
     if (!t || t->suspend.load() <= 0) return;
@@ -272,7 +325,9 @@ bool RunApcs(Thread& t) {
             a = t.apcs.front();
             t.apcs.pop_front();
         }
+        const int quiet = t.quiet.exchange(0);  // guest code: not held in a wait while it runs
         CallGuest(*t.ctx, a[0], {a[1], a[2], a[3]});
+        t.quiet += quiet;
         ran = true;
     }
     return ran;

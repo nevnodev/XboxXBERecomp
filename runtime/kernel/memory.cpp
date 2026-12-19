@@ -27,6 +27,7 @@ static uint8_t* g_base = nullptr;
 static std::recursive_mutex g_lock;
 
 uint8_t* Base() { return g_base; }
+void (*g_host_writes)(void* host, size_t size) = nullptr;
 
 // physical memory shows at 0x80000000 and again at 0xF0000000 (write combined view), the host's part included
 static bool InPhysical(uint32_t va) {
