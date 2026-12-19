@@ -99,6 +99,12 @@ void Key(const SDL_KeyboardEvent& k) {
         ApplyNow();
         return;
     }
+    // Cmd+V (and Ctrl+V) as Windows' Ctrl+V: the paste character 0x16, which a title's text entry takes
+    if (k.down && !k.repeat && (gui || (k.mod & SDL_KMOD_CTRL)) && k.scancode == SDL_SCANCODE_V && kGame.message) {
+        intptr_t result = 0;
+        kGame.message(g_window, WM_CHAR, 0x16, 0, &result);
+        return;
+    }
     if (!vk) return;
     {
         std::lock_guard lock(UiLock());
