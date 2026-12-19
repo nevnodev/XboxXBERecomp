@@ -366,6 +366,50 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return true;
     }, "");
 
+    // --headless (tests, scripts): no window; after the start's check, --game <iso or folder> chosen, --update-launcher
+    // takes a newer launcher, then the game built or updated when it needs it; the result in launcher.log and the exit code
+    {
+        int argc = 0;
+        bool headless = false, take_launcher = false;
+        std::wstring game_path;
+        if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+            for (int i = 1; i < argc; i++) {
+                if (_wcsicmp(argv[i], L"--headless") == 0) headless = true;
+                else if (_wcsicmp(argv[i], L"--update-launcher") == 0) take_launcher = true;
+                else if (_wcsicmp(argv[i], L"--game") == 0 && i + 1 < argc) game_path = argv[++i];
+            }
+            LocalFree(argv);
+        }
+        if (headless) {
+            if (app.worker.joinable()) app.worker.join();
+            std::string err;
+            if (!game_path.empty()) {
+                app.copy = CheckGame(app.game, fs::path(game_path));
+                if (!app.copy.ok || !app.builder->SetGame(app.copy, err)) {
+                    app.builder->Log("headless: the game: " + (app.copy.ok ? err : app.copy.error));
+                    return 2;
+                }
+            }
+            if (take_launcher && app.launcher_update) {
+                Release r;
+                {
+                    std::lock_guard l(app.release_lock);
+                    r = app.release;
+                }
+                const bool ok = UpdateLauncher(app, r, err);
+                app.builder->Log(ok ? "headless: the launcher updated (it starts new next time)" : "headless: launcher update: " + err);
+                return ok ? 0 : 3;
+            }
+            if (app.builder->Built() && !app.update && !app.builder->Legacy()) {
+                app.builder->Log("headless: up to date");
+                return 0;
+            }
+            const bool ok = app.builder->BuildAll(err);
+            app.builder->Log(ok ? "headless: built" : "headless: build: " + err);
+            return ok ? 0 : 4;
+        }
+    }
+
     WNDCLASSEXW wc{sizeof(wc)};
     wc.style = CS_CLASSDC;
     wc.lpfnWndProc = WndProc;
