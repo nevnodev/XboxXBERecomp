@@ -48,6 +48,41 @@ ObjectRef FromHandle(uint32_t handle) {
     return it == g_handles.end() ? nullptr : it->second;
 }
 
+std::vector<std::pair<uint32_t, ObjectRef>> Handles() {
+    std::lock_guard<std::mutex> lock(g_handles_lock);
+    return {g_handles.begin(), g_handles.end()};
+}
+
+// every waitable object's dispatcher state (a game's rollback research: put back with the title's memory, whose
+// copies of the headers it mirrors)
+std::vector<ObjectState> SaveObjectStates() {
+    std::vector<ObjectRef> all;
+    {
+        std::lock_guard<std::mutex> lock(g_handles_lock);
+        for (auto& [h, o] : g_handles) all.push_back(o);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_ptr_lock);
+        for (auto& [p, e] : g_by_ptr) all.push_back(e.obj);
+    }
+    std::lock_guard<std::mutex> lock(g_dispatch);
+    std::vector<ObjectState> out;
+    for (auto& o : all)
+        if (o && o->type != ObjType::File && o->type != ObjType::Thread)
+            out.push_back({o, o->signal, o->owner, o->recursion});
+    return out;
+}
+void RestoreObjectStates(const std::vector<ObjectState>& at) {
+    std::lock_guard<std::mutex> lock(g_dispatch);
+    for (auto& s : at)
+        if (ObjectRef o = s.obj.lock()) {
+            o->signal = s.signal;
+            o->owner = s.owner;
+            o->recursion = s.recursion;
+        }
+    g_cv.notify_all();
+}
+
 bool CloseHandle(uint32_t handle) {
     std::lock_guard<std::mutex> lock(g_handles_lock);
     return g_handles.erase(handle) != 0;

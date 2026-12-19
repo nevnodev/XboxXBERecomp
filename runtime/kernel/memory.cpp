@@ -28,6 +28,7 @@ static std::recursive_mutex g_lock;
 
 uint8_t* Base() { return g_base; }
 void (*g_host_writes)(void* host, size_t size) = nullptr;
+void (*g_on_commit)(uint32_t va, uint32_t size, bool committed) = nullptr;
 
 // physical memory shows at 0x80000000 and again at 0xF0000000 (write combined view), the host's part included
 static bool InPhysical(uint32_t va) {
@@ -117,6 +118,7 @@ bool Commit(uint32_t va, uint32_t size) {
     }
 #endif
     for (uint64_t p = first; p < end; p += kPage) g_committed[size_t(p >> 12)] = 1;
+    if (g_on_commit) g_on_commit(first, uint32_t(end - first), true);
     return true;
 }
 
@@ -146,6 +148,7 @@ void Decommit(uint32_t va, uint32_t size) {
     mprotect(g_base + first, size_t(end - first), PROT_NONE);
 #endif
     for (uint64_t p = first; p < end; p += kPage) g_committed[size_t(p >> 12)] = 0;
+    if (g_on_commit) g_on_commit(first, uint32_t(end - first), false);
 }
 
 bool IsCommitted(uint32_t va) { return InPhysical(va) || g_committed[va >> 12] != 0; }

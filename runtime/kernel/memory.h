@@ -32,6 +32,8 @@ extern void (*g_host_writes)(void* host, size_t size);
 inline void HostWrites(void* host, size_t size) {
     if (g_host_writes) g_host_writes(host, size);
 }
+// and told after guest pages are committed (which leaves them read-write) or decommitted
+extern void (*g_on_commit)(uint32_t va, uint32_t size, bool committed);
 bool Commit(uint32_t va, uint32_t size);
 void Decommit(uint32_t va, uint32_t size);
 bool IsCommitted(uint32_t va);

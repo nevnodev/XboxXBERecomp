@@ -1300,3 +1300,32 @@ STREAM(SetPosition, 5) {
 }
 STREAM(SetVelocity, 5) { return 0; }
 STREAM(SetI3DL2Source, 3) { return 0; }
+
+namespace dsound {
+struct HostState {
+    std::map<uint32_t, Voice> voices;
+    std::deque<Done> done;
+    float listener[3], front[3], top[3], rolloff;
+};
+std::shared_ptr<HostState> SaveHostState() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    auto s = std::make_shared<HostState>();
+    s->voices = g_voices;
+    s->done = g_done;
+    std::copy(g_listener, g_listener + 3, s->listener);
+    std::copy(g_front, g_front + 3, s->front);
+    std::copy(g_top, g_top + 3, s->top);
+    s->rolloff = g_rolloff;
+    return s;
+}
+void RestoreHostState(const HostState& s) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_voices = s.voices;
+    g_done = s.done;
+    std::copy(s.listener, s.listener + 3, g_listener);
+    std::copy(s.front, s.front + 3, g_front);
+    std::copy(s.top, s.top + 3, g_top);
+    g_rolloff = s.rolloff;
+}
+std::recursive_mutex& Lock() { return g_lock; }
+}  // namespace dsound

@@ -192,9 +192,10 @@ struct QuietScope {
 };
 // every other guest thread stopped inside a kernel wait, delay or yield (a research tool: a rewind of the guest's memory
 // needs them where they hold nothing); false if one is not there within timeout_ms (all let go again). What each was
-// in: guest thread id, esp and return address of its kernel call
+// in: guest thread id, esp and return address of its kernel call, and its registers (still its own while held)
 struct Held {
     uint32_t id, esp, ret;
+    X86Context* ctx;
 };
 bool HoldOthers(int timeout_ms, std::vector<Held>& held);
 void ReleaseOthers();
@@ -211,6 +212,17 @@ std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle);  //
 bool GameFileExists(const std::string& xbox_path);  // a file there, on the disc image or a host folder
 uint32_t FileObjectBody(const ObjectRef& o);  // the guest FILE_OBJECT of a file, made on first use
 bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out);  // from a host folder or the disc image
+std::vector<std::pair<uint32_t, ObjectRef>> Handles();  // every open handle and its object
+struct ObjectState {
+    std::weak_ptr<Object> obj;
+    int32_t signal;
+    uint32_t owner, recursion;
+};
+std::vector<ObjectState> SaveObjectStates();  // waitables' dispatcher state, and put back (rollback research)
+void RestoreObjectStates(const std::vector<ObjectState>& at);
+// every open file's position, and those put back (a game's rollback research)
+std::vector<std::pair<std::weak_ptr<Object>, uint64_t>> SaveFilePositions();
+void RestoreFilePositions(const std::vector<std::pair<std::weak_ptr<Object>, uint64_t>>& at);
 
 // boot
 bool Boot(std::vector<uint8_t> xbe, const std::string& xbe_name, const std::string& game_dir, const std::string& data_dir);

@@ -446,6 +446,37 @@ void SetFrameBlend(float weight, bool new_image) {
 gpu::State& State() { return g_state; }
 std::recursive_mutex& Lock() { return g_lock; }
 
+struct HostState {
+    gpu::State state;
+    std::array<uint32_t, kProgramSlots * 4> program;
+    uint32_t program_load;
+    int32_t program_slot;
+    bool program_written;
+    std::array<uint32_t, 3> buffers;
+    uint32_t depth, copy_target;
+    bool copy_open;
+    uint32_t walk, walk_limit;
+    bool report_asked;
+};
+std::shared_ptr<HostState> SaveHostState() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    auto s = std::make_shared<HostState>();
+    s->state = g_state;
+    std::copy(std::begin(g_program), std::end(g_program), s->program.begin());
+    s->program_load = g_program_load, s->program_slot = g_program_slot, s->program_written = g_program_written;
+    s->buffers = g_buffers, s->depth = g_depth, s->copy_target = g_copy_target, s->copy_open = g_copy_open;
+    s->walk = g_walk, s->walk_limit = g_walk_limit, s->report_asked = g_report_asked;
+    return s;
+}
+void RestoreHostState(const HostState& s) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_state = s.state;
+    std::copy(s.program.begin(), s.program.end(), std::begin(g_program));
+    g_program_load = s.program_load, g_program_slot = s.program_slot, g_program_written = s.program_written;
+    g_buffers = s.buffers, g_depth = s.depth, g_copy_target = s.copy_target, g_copy_open = s.copy_open;
+    g_walk = s.walk, g_walk_limit = s.walk_limit, g_report_asked = s.report_asked;
+}
+
 }  // namespace d3d
 
 void WalkPending();  // below, with the vertex shader constants

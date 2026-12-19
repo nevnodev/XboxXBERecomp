@@ -1037,4 +1037,26 @@ KERNEL_EXPORT(215, NtQuerySymbolicLinkObject, 3) {
     return kSuccess;
 }
 
+
+// every open file's read and write position, by object (a game's rollback research: a rewind of the title's memory
+// takes them back too, so a stream reading on from where it was reads the same bytes again)
+std::vector<std::pair<std::weak_ptr<Object>, uint64_t>> SaveFilePositions() {
+    std::vector<std::pair<std::weak_ptr<Object>, uint64_t>> out;
+    for (auto& [h, o] : Handles())
+        if (o && o->type == ObjType::File) {
+            auto* f = static_cast<File*>(o.get());
+            std::lock_guard<std::mutex> lock(f->io);
+            out.push_back({o, f->pos});
+        }
+    return out;
+}
+void RestoreFilePositions(const std::vector<std::pair<std::weak_ptr<Object>, uint64_t>>& at) {
+    for (auto& [w, pos] : at)
+        if (ObjectRef o = w.lock()) {
+            auto* f = static_cast<File*>(o.get());
+            std::lock_guard<std::mutex> lock(f->io);
+            f->pos = pos;
+        }
+}
+
 }  // namespace kernel

@@ -292,7 +292,7 @@ bool HoldOthers(int timeout_ms, std::vector<Held>& held) {
         }
         std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
-    for (auto& t : g_held) held.push_back({t->id, t->quiet_esp, t->quiet_ret});
+    for (auto& t : g_held) held.push_back({t->id, t->quiet_esp, t->quiet_ret, t->ctx});
     return true;
 }
 
