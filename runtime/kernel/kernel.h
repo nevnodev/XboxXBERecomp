@@ -220,6 +220,12 @@ struct ObjectState {
 };
 std::vector<ObjectState> SaveObjectStates();  // waitables' dispatcher state, and put back (rollback research)
 void RestoreObjectStates(const std::vector<ObjectState>& at);
+struct HandleTable {
+    std::shared_ptr<std::unordered_map<uint32_t, ObjectRef>> table;
+    uint32_t next = 0;
+};
+HandleTable SaveHandles();  // the handle table and the next number, and put back (rollback research)
+void RestoreHandles(const HandleTable& t);
 // every open file's position, and those put back (a game's rollback research)
 std::vector<std::pair<std::weak_ptr<Object>, uint64_t>> SaveFilePositions();
 void RestoreFilePositions(const std::vector<std::pair<std::weak_ptr<Object>, uint64_t>>& at);

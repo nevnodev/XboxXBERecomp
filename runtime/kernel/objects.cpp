@@ -83,6 +83,18 @@ void RestoreObjectStates(const std::vector<ObjectState>& at) {
     g_cv.notify_all();
 }
 
+// the handle table as it stood, and put back (rollback research): a handle closed since is open again, one opened since
+// is gone, and the next one made gets the same number it got then
+HandleTable SaveHandles() {
+    std::lock_guard<std::mutex> lock(g_handles_lock);
+    return {std::make_shared<std::unordered_map<uint32_t, ObjectRef>>(g_handles), g_next_handle};
+}
+void RestoreHandles(const HandleTable& t) {
+    std::lock_guard<std::mutex> lock(g_handles_lock);
+    if (t.table) g_handles = *t.table;
+    g_next_handle = t.next;
+}
+
 bool CloseHandle(uint32_t handle) {
     std::lock_guard<std::mutex> lock(g_handles_lock);
     return g_handles.erase(handle) != 0;
