@@ -83,6 +83,7 @@ void OpenUrl(const std::string& url);
 void OpenFolder(const fs::path& dir);
 uint64_t FreeBytes(const fs::path& dir);
 bool UpdateLauncher(App& app, const Release& r, std::string& error);
+bool CheckForUpdates(App& app, std::string& error);  // main.cpp: the feed or GitHub, then the game in play
 
 void ScreenStyle(float scale);
 ImFont* ScreenFonts(const fs::path& font_folder, float scale);  // the heading's font; the body's is the default

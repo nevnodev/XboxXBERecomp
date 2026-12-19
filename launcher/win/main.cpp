@@ -258,6 +258,53 @@ bool PlayAndWait(App& app, HWND hwnd, std::string& error) {
 
 }  // namespace
 
+// new versions: the update feed's launcher and package (core/feed.h), else a newer GitHub release's launcher; then
+// whether the game in play is behind. Offline: no news, no error
+bool launcher::CheckForUpdates(App& app, std::string& err) {
+    if (app.builder->feed.ok) {
+        std::string e;
+        Feed& feed = app.builder->feed;
+        if (!FetchFeed(*app.http, feed, e)) {
+            app.builder->Log("update feed: " + (e.empty() ? std::string("no answer") : e));
+        } else {
+            app.builder->Log("update feed: version " + feed.version + (feed.package.Present() ? ", package " + feed.package.sha256.substr(0, 12) : ""));
+            // the feed's launcher, by its hash: a different one is offered
+            if (feed.launcher.Present() && FileSha256(SelfPath()) != feed.launcher.sha256) {
+                Release r;
+                r.tag = feed.version.empty() ? std::string("new") : feed.version;
+                r.name = r.tag;
+                r.notes = feed.notes;
+                r.launcher_url = feed.Url(feed.launcher);
+                r.launcher_sha256 = feed.launcher.sha256;
+                r.launcher_size = feed.launcher.size;
+                app.builder->Log("update feed: a new launcher: offered");
+                std::lock_guard l(app.release_lock);
+                app.release = r;
+                app.launcher_update = true;
+                app.feed_launcher = true;
+            }
+        }
+    } else if (IsReleaseVersion(app.game.version)) {
+        Release r;
+        std::string e;
+        // what the check found, in launcher.log: a launcher that offers nothing says why
+        if (!LatestRelease(*app.http, app.game, r, e)) {
+            app.builder->Log("update check: " + (e.empty() ? std::string("no answer") : e));
+        } else if (CompareVersions(r.tag, app.game.version) > 0) {
+            app.builder->Log("update check: " + r.tag + " is out, this launcher is " + app.game.version + ": offered");
+            std::lock_guard l(app.release_lock);
+            app.release = r;
+            app.launcher_update = true;
+        } else {
+            app.builder->Log("update check: the latest release is " + r.tag + ", this launcher is " + app.game.version);
+        }
+    }
+    bool available = false;
+    if (app.builder->Built() && app.builder->UpdateAvailable(available, err)) app.update = available;
+    err.clear();  // offline: no news is fine
+    return true;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -321,50 +368,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (LoadFeed(file, app.builder->feed, fe)) app.builder->Log("update feed: " + app.builder->feed.url);
         else if (!fe.empty()) app.builder->Log("update feed: " + U8(file) + ": " + fe);
     }
-    app.Start([&app](std::string& err) {
-        if (app.builder->feed.ok) {
-            std::string e;
-            Feed& feed = app.builder->feed;
-            if (!FetchFeed(*app.http, feed, e)) {
-                app.builder->Log("update feed: " + (e.empty() ? std::string("no answer") : e));
-            } else {
-                app.builder->Log("update feed: version " + feed.version + (feed.package.Present() ? ", package " + feed.package.sha256.substr(0, 12) : ""));
-                // the feed's launcher, by its hash: a different one is offered
-                if (feed.launcher.Present() && FileSha256(SelfPath()) != feed.launcher.sha256) {
-                    Release r;
-                    r.tag = feed.version.empty() ? std::string("new") : feed.version;
-                    r.name = r.tag;
-                    r.notes = feed.notes;
-                    r.launcher_url = feed.Url(feed.launcher);
-                    r.launcher_sha256 = feed.launcher.sha256;
-                    r.launcher_size = feed.launcher.size;
-                    app.builder->Log("update feed: a new launcher: offered");
-                    std::lock_guard l(app.release_lock);
-                    app.release = r;
-                    app.launcher_update = true;
-                    app.feed_launcher = true;
-                }
-            }
-        } else if (IsReleaseVersion(app.game.version)) {
-            Release r;
-            std::string e;
-            // what the check found, in launcher.log: a launcher that offers nothing says why
-            if (!LatestRelease(*app.http, app.game, r, e)) {
-                app.builder->Log("update check: " + (e.empty() ? std::string("no answer") : e));
-            } else if (CompareVersions(r.tag, app.game.version) > 0) {
-                app.builder->Log("update check: " + r.tag + " is out, this launcher is " + app.game.version + ": offered");
-                std::lock_guard l(app.release_lock);
-                app.release = r;
-                app.launcher_update = true;
-            } else {
-                app.builder->Log("update check: the latest release is " + r.tag + ", this launcher is " + app.game.version);
-            }
-        }
-        bool available = false;
-        if (app.builder->Built() && app.builder->UpdateAvailable(available, err)) app.update = available;
-        err.clear();  // offline: no news is fine
-        return true;
-    }, "");
+    // the start's check for new versions (launcher.json "check_updates": off, only when the game is not installed yet,
+    // which needs the feed to know its package)
+    if (!app.builder->Built() || app.builder->CheckAtStart()) app.Start([&app](std::string& err) { return CheckForUpdates(app, err); }, "");
+    else app.builder->Log("update check: off (the launcher's setting)");
 
     // --headless (tests, scripts): no window; after the start's check, --game <iso or folder> chosen, --update-launcher
     // takes a newer launcher, then the game built or updated when it needs it; the result in launcher.log and the exit code

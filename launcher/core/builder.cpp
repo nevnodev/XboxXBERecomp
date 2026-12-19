@@ -665,6 +665,12 @@ bool Builder::BuildPackage(std::string& error) {
         return stopped();
     }
     // into place: the release's files and what was built from them; the game's settings and logs stay the game's
+    // an update (a game is in play): its saves and settings backed up first; a failed backup stops the update
+    if (Built() && !Timed("backup", [&] {
+            Say("Backing up your saves and settings", {}, -1);
+            return BackUp(feed.fetched && !feed.version.empty() ? "before " + feed.version : "before an update", error);
+        }))
+        return stopped();
     if (!Timed("replace the game", [&] {
             for (const auto& e : fs::directory_iterator(next, ec)) {
                 std::string name = Lower(U8(e.path().filename()));
@@ -817,6 +823,78 @@ void Builder::SetPlayAtStart(bool on) {
     if (j.is_discarded() || !j.is_object()) j = json::object();
     j["play_at_start"] = on;
     std::ofstream(root_ / "launcher.json") << j.dump(2);
+}
+
+bool Builder::CheckAtStart() const {
+    std::string text;
+    if (!ReadAll(root_ / "launcher.json", text)) return true;
+    json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object() || !j.contains("check_updates") || !j["check_updates"].is_boolean()) return true;
+    return j["check_updates"].get<bool>();
+}
+
+void Builder::SetCheckAtStart(bool on) {
+    std::string text;
+    json j = ReadAll(root_ / "launcher.json", text) ? json::parse(text, nullptr, false) : json::object();
+    if (j.is_discarded() || !j.is_object()) j = json::object();
+    j["check_updates"] = on;
+    std::ofstream(root_ / "launcher.json") << j.dump(2);
+}
+
+bool Builder::BackUp(const std::string& before, std::string& error) {
+    std::error_code ec;
+    const fs::path play = PlayDir();
+    const std::time_t now = std::time(nullptr);
+    char when[32] = {};
+    std::strftime(when, sizeof when, "%Y-%m-%d %H%M", std::localtime(&now));
+    std::string name = when;
+    if (!before.empty()) {
+        std::string v;
+        for (char c : before) v += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == ' ') ? c : '_';
+        name += " (" + v.substr(0, 40) + ")";
+    }
+    const fs::path to = BackupsDir() / name;
+    fs::create_directories(to, ec);
+    if (ec) {
+        error = "Could not make the backup folder " + U8(to) + ": " + ec.message();
+        return false;
+    }
+    size_t copied = 0;
+    // the saves: the emulated hard disks beside the game (hdd, hdd2.. for test copies)
+    for (const auto& e : fs::directory_iterator(play, ec)) {
+        const std::string n = Lower(U8(e.path().filename()));
+        if (e.is_directory(ec) && n.rfind("hdd", 0) == 0) {
+            fs::copy(e.path(), to / e.path().filename(), fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+            if (ec) {
+                error = "Could not back up " + U8(e.path()) + ": " + ec.message();
+                return false;
+            }
+            copied++;
+        } else if (e.is_regular_file(ec) && (n.size() > 5 && n.compare(n.size() - 5, 5, ".toml") == 0 ||
+                                             n == "servers.txt" || n == "save_folder.txt" || n == "device_id.txt")) {
+            fs::copy_file(e.path(), to / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+            copied++;
+        }
+    }
+    // the saves kept elsewhere (save_folder.txt, the runtime's app/save_folder.cpp), when that folder is there
+    std::ifstream in(play / "save_folder.txt");
+    std::string line;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '"')) line.pop_back();
+        size_t a = 0;
+        while (a < line.size() && (line[a] == ' ' || line[a] == '\t' || line[a] == '"')) a++;
+        line = line.substr(a);
+        if (line.empty() || line[0] == '#') continue;
+        const fs::path shared = fs::u8path(line);
+        if (fs::is_directory(shared, ec)) {
+            fs::copy(shared, to / "save folder", fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+            if (ec) Log("backup: the save folder " + line + ": " + ec.message() + " (carried on)");
+            else copied++;
+        }
+        break;
+    }
+    Log("backup: " + std::to_string(copied) + " saves and settings into " + U8(to));
+    return true;
 }
 
 fs::path Builder::SavedMusic() const {

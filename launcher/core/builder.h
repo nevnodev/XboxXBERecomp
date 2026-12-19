@@ -85,6 +85,13 @@ public:
     // EoN 37: a Steam Big Picture shortcut straight into the game)
     bool PlayAtStart() const;
     void SetPlayAtStart(bool on);
+    // launcher.json "check_updates" (on unless turned off): the start's look for a new version
+    bool CheckAtStart() const;
+    void SetCheckAtStart(bool on);
+    // before an update replaces the game: its saves (hdd, and the folder save_folder.txt names) and settings copied into
+    // <root>\backups\<date> (<version>), one folder holding them all so it can be deleted whole; false with the reason
+    bool BackUp(const std::string& before, std::string& error);
+    std::filesystem::path BackupsDir() const { return root_ / "backups"; }
     uint64_t BuildFilesBytes() const;  // source\out, removable once built
     bool RemoveBuildFiles(std::string& error);
 

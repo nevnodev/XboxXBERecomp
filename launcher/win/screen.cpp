@@ -260,6 +260,20 @@ void GamePage(App& app, void* window, ImFont* heading, const Status& st, const s
     }
     if (ImGui::Checkbox("Start the game when the launcher opens, if nothing needs updating", &app.play_at_start))
         app.builder->SetPlayAtStart(app.play_at_start);
+    {
+        bool check = app.builder->CheckAtStart();
+        if (ImGui::Checkbox("Look for a new version when the launcher opens", &check)) app.builder->SetCheckAtStart(check);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(app.busy);
+        if (ImGui::SmallButton("Look now")) {
+            app.later = false;
+            app.Start([&app](std::string& e) { return CheckForUpdates(app, e); }, "");
+        }
+        ImGui::EndDisabled();
+        TextIn(kDim, "Updates are never installed by themselves: the launcher says when one is out, and Update or Later is "
+                     "yours. Before an update your saves and settings are copied into " + app.game.short_name +
+                     "\\backups, one folder for them all, which you can delete whenever you like.");
+    }
     TextIn(kDim, "Hold Shift as the launcher opens to stay in it. The launch option --play does the same for one "
                  "shortcut (a Steam shortcut, say).");
     TextIn(kDim, "In the game: F1 opens the PC settings. Saves, settings and logs stay in the game's folder.");
