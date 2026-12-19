@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -556,6 +558,15 @@ void Render(float* out, uint32_t frames) {
         }
     }
     for (uint32_t i = 0; i < frames * 2; i++) out[i] = std::clamp(out[i], -1.0f, 1.0f);
+    // XBE_DSOUND_DUMP=<file>: the mix as heard, raw 48 kHz stereo float, to check what plays without listening
+    static std::FILE* dump = [] {
+        const char* e = std::getenv("XBE_DSOUND_DUMP");
+        return e && *e ? std::fopen(e, "wb") : nullptr;
+    }();
+    if (dump) {
+        std::fwrite(out, sizeof(float) * 2, frames, dump);
+        std::fflush(dump);
+    }
 }
 
 int64_t NowMs() {
