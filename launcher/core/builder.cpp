@@ -538,7 +538,26 @@ bool Builder::BuildPackage(std::string& error) {
     fs::path downloads = root_ / "downloads", zip = root_.parent_path() / package;
     std::string id;
     step = Step::Package;
-    if (fs::exists(zip, ec)) {
+    const bool from_feed = feed.fetched && feed.package.Present();
+    if (from_feed) {
+        id = feed.package.sha256;
+        std::string have;
+        if (!(ReadAll(PlayDir() / ".next" / "package.stamp", have) && have == id) &&  // unpacked, its build stopped
+            !Timed("package download", [&] {
+                fs::create_directories(downloads, ec);
+                zip = downloads / feed.package.name;
+                Log("package from the update feed: " + feed.Url(feed.package) + (feed.version.empty() ? "" : " (" + feed.version + ")"));
+                Say("Downloading the game's package", {}, 0);
+                const uint64_t size = feed.package.size;
+                return Download(http_, feed.Url(feed.package), zip, feed.package.sha256, size, [&](uint64_t done, uint64_t) {
+                        Say("Downloading the game's package", Megabytes(done) + " of " + Megabytes(size), size ? double(done) / double(size) : -1);
+                    }, &cancel, error);
+            })) {
+            if (cancel) error = "cancelled";
+            return stopped();
+        }
+        if (fs::exists(downloads / feed.package.name, ec)) zip = downloads / feed.package.name;
+    } else if (fs::exists(zip, ec)) {
         Log("package beside the launcher: " + U8(zip));
         id = std::to_string(fs::file_size(zip, ec)) + " " + std::to_string(fs::last_write_time(zip, ec).time_since_epoch().count());
     } else if (!Timed("package download", [&] {
@@ -735,6 +754,11 @@ bool Builder::RemoveOldBuild(std::string& error) {
 
 bool Builder::UpdateAvailable(bool& available, std::string& error) {
     available = false;
+    if (feed.fetched && feed.package.Present()) {  // the feed's package, by its hash, is the version to have
+        std::string have;
+        available = Built() && (!ReadAll(PlayDir() / "package.stamp", have) || have != feed.package.sha256);
+        return true;
+    }
     if (IsReleaseVersion(game_.version)) {
         // a game built before versions were kept counts as older
         available = Built() && BuiltVersion() != game_.version;

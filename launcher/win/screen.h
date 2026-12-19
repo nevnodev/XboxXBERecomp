@@ -35,6 +35,7 @@ struct App {
     std::mutex release_lock;
     Release release;
     std::atomic<bool> launcher_update{false}, later{false}, restart{false};
+    std::atomic<bool> feed_launcher{false};  // the launcher offered is the update feed's (core/feed.h), not a release's
     std::thread worker;
     std::mutex lock;
     Status status;

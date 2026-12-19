@@ -22,6 +22,7 @@
 
 #include "screen.h"
 #include "core/builder.h"
+#include "core/hash.h"
 #include "core/update.h"
 #include "core/util.h"
 #include "embedded.h"
@@ -313,8 +314,38 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     app.old_bytes = app.builder->OldBuildBytes();
     // a new version: a newer release's launcher looked for once at start (a release launcher only), and the game
     // when it was built before
+    // an update feed named beside the launcher (core/feed.h): checked at start; its launcher and package come first
+    {
+        std::string fe;
+        const fs::path file = fs::path(self).parent_path() / (app.game.short_name + "-updates.txt");
+        if (LoadFeed(file, app.builder->feed, fe)) app.builder->Log("update feed: " + app.builder->feed.url);
+        else if (!fe.empty()) app.builder->Log("update feed: " + U8(file) + ": " + fe);
+    }
     app.Start([&app](std::string& err) {
-        if (IsReleaseVersion(app.game.version)) {
+        if (app.builder->feed.ok) {
+            std::string e;
+            Feed& feed = app.builder->feed;
+            if (!FetchFeed(*app.http, feed, e)) {
+                app.builder->Log("update feed: " + (e.empty() ? std::string("no answer") : e));
+            } else {
+                app.builder->Log("update feed: version " + feed.version + (feed.package.Present() ? ", package " + feed.package.sha256.substr(0, 12) : ""));
+                // the feed's launcher, by its hash: a different one is offered
+                if (feed.launcher.Present() && FileSha256(SelfPath()) != feed.launcher.sha256) {
+                    Release r;
+                    r.tag = feed.version.empty() ? std::string("new") : feed.version;
+                    r.name = r.tag;
+                    r.notes = feed.notes;
+                    r.launcher_url = feed.Url(feed.launcher);
+                    r.launcher_sha256 = feed.launcher.sha256;
+                    r.launcher_size = feed.launcher.size;
+                    app.builder->Log("update feed: a new launcher: offered");
+                    std::lock_guard l(app.release_lock);
+                    app.release = r;
+                    app.launcher_update = true;
+                    app.feed_launcher = true;
+                }
+            }
+        } else if (IsReleaseVersion(app.game.version)) {
             Release r;
             std::string e;
             // what the check found, in launcher.log: a launcher that offers nothing says why

@@ -116,9 +116,16 @@ void InstallSection(App& app, ImFont* heading, const Status& st, const std::stri
     }
     if (app.update) {
         std::string was = app.builder->BuiltVersion();
-        TextIn(kAccent, IsReleaseVersion(app.game.version)
-                            ? "Version " + app.game.version + " is ready to install (yours: " + (was.empty() ? std::string("an earlier one") : was) + "). Your saves, settings and music are kept."
-                            : std::string("A new version is available."));
+        const Feed& feed = app.builder->feed;
+        if (feed.fetched && feed.package.Present()) {
+            TextIn(kAccent, "A new version of the game is ready to install" + (feed.version.empty() ? std::string() : " (" + feed.version + ")") +
+                                ". Your saves, settings and music are kept.");
+            if (!feed.notes.empty()) ImGui::TextWrapped("%s", feed.notes.c_str());
+        } else {
+            TextIn(kAccent, IsReleaseVersion(app.game.version)
+                                ? "Version " + app.game.version + " is ready to install (yours: " + (was.empty() ? std::string("an earlier one") : was) + "). Your saves, settings and music are kept."
+                                : std::string("A new version is available."));
+        }
     }
     if (!built || app.update) {
         TextIn(kDim, "Free on this drive: " + Megabytes(FreeBytes(app.root)));
@@ -144,8 +151,14 @@ void GamePage(App& app, void* window, ImFont* heading, const Status& st, const s
             r = app.release;
         }
         Section("A new version", heading);
-        TextIn(kAccent, "Version " + r.tag + " is out (this launcher is " + app.game.version + ").");
-        ImGui::TextWrapped("Update the launcher, then build the game again with the new version. Your saves and settings are kept.");
+        if (app.feed_launcher) {
+            TextIn(kAccent, "A new launcher is ready (version " + r.tag + ").");
+            if (!r.notes.empty()) ImGui::TextWrapped("%s", r.notes.c_str());
+            ImGui::TextWrapped("Update the launcher; it then updates the game if that is new too. Your saves and settings are kept.");
+        } else {
+            TextIn(kAccent, "Version " + r.tag + " is out (this launcher is " + app.game.version + ").");
+            ImGui::TextWrapped("Update the launcher, then build the game again with the new version. Your saves and settings are kept.");
+        }
         ImGui::BeginDisabled(busy || r.launcher_url.empty());
         if (ImGui::Button("Update the launcher")) {
             app.music_job = false;
@@ -153,8 +166,10 @@ void GamePage(App& app, void* window, ImFont* heading, const Status& st, const s
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("What's new") && !r.page.empty()) OpenUrl(r.page);
-        ImGui::SameLine();
+        if (!r.page.empty()) {
+            if (ImGui::Button("What's new")) OpenUrl(r.page);
+            ImGui::SameLine();
+        }
         if (ImGui::Button("Later")) app.later = true;
     }
 

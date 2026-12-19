@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/feed.h"
 #include "core/game.h"
 #include "core/net.h"
 #include "core/plan.h"
@@ -39,6 +40,9 @@ public:
     std::function<void(const std::string&)> on_log;
     std::atomic<bool> cancel{false};
     std::string fallback_toolchain;  // toolchain.json as the launcher was built with, when neither download nor copy
+    // the update feed (core/feed.h), set before a check or build: when fetched, its package is the game's, ahead of a
+    // zip beside the launcher or a GitHub release
+    Feed feed;
 
     const std::filesystem::path& Root() const { return root_; }
     std::filesystem::path PlayDir() const { return root_ / "play"; }

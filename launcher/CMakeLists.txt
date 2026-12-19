@@ -42,11 +42,11 @@ configure_file(${nlohmann_json_SOURCE_DIR}/json.hpp ${CMAKE_BINARY_DIR}/include/
 
 set(XZ ${xz_embedded_SOURCE_DIR}/linux/lib/xz)
 add_library(launcher_core STATIC
-    core/archive.cpp core/builder.cpp core/game.cpp core/hash.cpp core/music.cpp core/net.cpp core/plan.cpp core/update.cpp
+    core/archive.cpp core/builder.cpp core/feed.cpp core/game.cpp core/hash.cpp core/music.cpp core/net.cpp core/plan.cpp core/update.cpp
     ${SDK_ROOT}/runtime/kernel/disc.cpp
     # disc.cpp logs a host read it retries (d1b10b1): the runtime's log, never set up here, so its lines go to stderr
     ${SDK_ROOT}/runtime/core/log.cpp
-    ${miniz_SOURCE_DIR}/miniz.c
+    ${miniz_SOURCE_DIR}/miniz.c third_party/monocypher/monocypher.c
     ${XZ}/xz_crc32.c ${XZ}/xz_crc64.c ${XZ}/xz_dec_lzma2.c ${XZ}/xz_dec_stream.c ${XZ}/xz_dec_bcj.c)
 target_include_directories(launcher_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR} ${SDK_ROOT}/runtime ${CMAKE_BINARY_DIR}/include ${miniz_SOURCE_DIR}

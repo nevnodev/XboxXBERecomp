@@ -160,6 +160,8 @@ bool PrepareGameCode(const GameFiles& game);
 // done> <bytes>", then "ready" or "failed <why>"), for --prepare-code; the process's exit code
 int PrepareGameCodeHeadless(const GameFiles& game);
 int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
+// the emulated hard disk's folder: local (hdd beside the exe), or the one save_folder.txt names (app/save_folder.cpp)
+std::filesystem::path HddFolder(const std::filesystem::path& local, void* window);
 void* Window();  // HWND
 // leave the game as closing its window does (the settings window's Quit, a title's own quit item); from any thread
 void Quit();
