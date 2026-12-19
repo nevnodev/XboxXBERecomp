@@ -18,6 +18,8 @@ public:
         uint32_t size = 0;
         bool dir = false;
         std::vector<Entry> children;  // folders, sorted by name
+        // a file's bytes served from memory in place of the image's (Replace): size is theirs
+        std::shared_ptr<const std::vector<uint8_t>> replaced;
     };
     Disc() = default;
     Disc(const Disc&) = delete;
@@ -31,6 +33,9 @@ public:
     // at a position in the file, from any thread; the count read, short at the file's end
     uint32_t Read(const Entry& file, uint64_t pos, void* out, uint32_t len) const;
     bool Load(std::string_view path, std::vector<uint8_t>& out) const;
+    // a file's contents replaced by bytes in memory (a game's own version of a data file), before the game boots:
+    // false when the path is missing or a folder
+    bool Replace(std::string_view path, std::shared_ptr<const std::vector<uint8_t>> bytes);
     uint64_t Time() const { return time_; }  // the volume's FILETIME, the only time the disc keeps
     const std::filesystem::path& Path() const { return path_; }
 
@@ -48,5 +53,6 @@ private:
 // D: from a disc image instead of a folder, set before Boot
 void MountDisc(std::unique_ptr<Disc> disc);
 const Disc* MountedDisc();
+Disc* MountedDiscForChanges();  // Replace before Boot
 
 }  // namespace kernel

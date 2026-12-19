@@ -201,6 +201,11 @@ const Disc::Entry* Disc::Find(std::string_view path) const {
 
 uint32_t Disc::Read(const Entry& file, uint64_t pos, void* out, uint32_t len) const {
     if (file.dir || pos >= file.size) return 0;
+    if (file.replaced) {
+        const uint32_t n = uint32_t(std::min<uint64_t>(len, file.size - pos));
+        std::memcpy(out, file.replaced->data() + pos, n);
+        return n;
+    }
     return ReadAt(file.offset + pos, out, uint32_t(std::min<uint64_t>(len, file.size - pos)));
 }
 
@@ -211,8 +216,18 @@ bool Disc::Load(std::string_view path, std::vector<uint8_t>& out) const {
     return Read(*e, 0, out.data(), e->size) == e->size;
 }
 
+bool Disc::Replace(std::string_view path, std::shared_ptr<const std::vector<uint8_t>> bytes) {
+    Entry* e = const_cast<Entry*>(Find(path));
+    if (!e || e->dir || !bytes || bytes->size() > 0xFFFFFFFFull) return false;
+    e->size = uint32_t(bytes->size());
+    e->replaced = std::move(bytes);
+    return true;
+}
+
 void MountDisc(std::unique_ptr<Disc> disc) { g_mounted = std::move(disc); }
 
 const Disc* MountedDisc() { return g_mounted.get(); }
+
+Disc* MountedDiscForChanges() { return g_mounted.get(); }
 
 }  // namespace kernel
