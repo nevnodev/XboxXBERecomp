@@ -224,6 +224,11 @@ struct GameInfo {
     int reverb_send = -1;
     // the reverb's output level (1 as the title sets it, 0 none), read on the audio thread at each mix; none is 1
     float (*reverb_level)() = nullptr;
+    // a recorded response to play the reverb send through in place of the I3DL2 model (xdk/conv_reverb.h), read on the
+    // audio thread at each mix: returns a number that changes when the response does (0: none, the model plays) and
+    // sets lr (interleaved stereo, 48 kHz, kept by the title while it is current) and frames. Its level is the
+    // listener's Room, as the model's
+    uint32_t (*reverb_ir)(const float** lr, uint32_t* frames) = nullptr;
     // movies step one frame per game frame and the host holds a frame BinkWait says is early (xdk/bink.cpp); off for a
     // title whose movie loop waits on BinkWait itself
     bool bink_frame_hold = true;

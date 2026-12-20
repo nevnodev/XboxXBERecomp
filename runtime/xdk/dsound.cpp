@@ -16,6 +16,7 @@
 #include "audio/audio.h"
 #include "xbe/xbe.h"
 #include "xdk/hle.h"
+#include "xdk/conv_reverb.h"
 #include "xdk/i3dl2_reverb.h"
 #include "xdk/layout.h"
 
@@ -259,6 +260,9 @@ bool FxLog() {
 }
 // the DSP image's I3DL2 reverb (GameInfo::reverb_send); XBE_DSOUND_REVERB=0 leaves it out
 xdk::I3dl2Reverb g_reverb{float(audio::kRate)};
+xdk::ConvReverb g_conv;         // GameInfo::reverb_ir's response, when it gives one
+uint32_t g_conv_id = 0;         // which (0: none)
+float g_conv_gain = 0;          // the listener's Room
 bool ReverbOn() {
     static const bool on = [] {
         const char* e = std::getenv("XBE_DSOUND_REVERB");
@@ -598,7 +602,19 @@ void Render(float* out, uint32_t frames) {
         const float level = app::kGame.reverb_level ? std::max(app::kGame.reverb_level(), 0.0f) : 1.0f;
         if (level != 1.0f)
             for (uint32_t i = 0; i < frames; i++) to_reverb[i] *= level;
-        if (level > 0) g_reverb.Process(to_reverb.data(), out, frames);
+        uint32_t ir = 0;
+        if (app::kGame.reverb_ir) {
+            const float* lr = nullptr;
+            uint32_t n = 0;
+            ir = app::kGame.reverb_ir(&lr, &n);
+            if (ir != g_conv_id) {
+                g_conv_id = ir;
+                if (ir && lr && n) g_conv.Set(lr, n);
+                LOGR("dsound: reverb %s", ir && lr && n ? "from a recorded response" : "modelled (I3DL2)");
+            }
+        }
+        if (level > 0 && ir && g_conv.On()) g_conv.Process(to_reverb.data(), out, frames, g_conv_gain);
+        else if (level > 0) g_reverb.Process(to_reverb.data(), out, frames);
         if (measure) {
             for (uint32_t i = 0; i < frames; i++) wet += double(out[2 * i]) * out[2 * i];
             if ((counted += frames) >= uint64_t(audio::kRate) * 5) {
@@ -905,6 +921,7 @@ HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3) {
         p.diffusion = F32(R32(l + 36)), p.density = F32(R32(l + 40)), p.hf_reference = F32(R32(l + 44));
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         g_reverb.Set(p);
+        g_conv_gain = p.room > -10000 ? std::pow(10.0f, float(p.room) / 2000.0f) : 0.0f;
         LOGR_FIRST(16, "dsound: I3DL2 reverb: room %d, decay %.2f s, reverb %d", p.room, p.decay, p.reverb);
     }
     if (FxLog() && a[1]) {
