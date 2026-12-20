@@ -218,6 +218,12 @@ struct GameInfo {
     // place of the DSP image's effects: a title whose image applies a volume there (PGR2's radio, at the music
     // volume) reports it here, read on the audio thread at each mix; none is full level
     float (*send_level)() = nullptr;
+    // the mix bin the title's DSP image reads for its I3DL2 reverb (DSMIXBIN_I3DL2 is 10; EA's image in Fight Night
+    // Round 2 reads FXSEND_0, 11): the voices' send there plays through a reverb set by IDirectSound_SetI3DL2Listener
+    // (xdk/i3dl2_reverb.h) into the speakers; -1: none (the effect is not reproduced)
+    int reverb_send = -1;
+    // the reverb's output level (1 as the title sets it, 0 none), read on the audio thread at each mix; none is 1
+    float (*reverb_level)() = nullptr;
     // movies step one frame per game frame and the host holds a frame BinkWait says is early (xdk/bink.cpp); off for a
     // title whose movie loop waits on BinkWait itself
     bool bink_frame_hold = true;

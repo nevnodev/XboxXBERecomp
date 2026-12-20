@@ -16,6 +16,7 @@
 #include "audio/audio.h"
 #include "xbe/xbe.h"
 #include "xdk/hle.h"
+#include "xdk/i3dl2_reverb.h"
 #include "xdk/layout.h"
 
 using namespace kernel;
@@ -248,6 +249,20 @@ struct Done {
 std::recursive_mutex g_lock;
 std::map<uint32_t, Voice> g_voices;
 float g_listener[3] = {}, g_front[3] = {0, 0, 1}, g_top[3] = {0, 1, 0};
+// XBE_DSOUND_FX_LOG=1: what a title asks of the effects (reverb settings, effect data, voices' sends), for study
+bool FxLog() {
+    static const bool on = std::getenv("XBE_DSOUND_FX_LOG") != nullptr;
+    return on;
+}
+// the DSP image's I3DL2 reverb (GameInfo::reverb_send); XBE_DSOUND_REVERB=0 leaves it out
+xdk::I3dl2Reverb g_reverb{float(audio::kRate)};
+bool ReverbOn() {
+    static const bool on = [] {
+        const char* e = std::getenv("XBE_DSOUND_REVERB");
+        return app::kGame.reverb_send >= 0 && !(e && *e == '0');
+    }();
+    return on;
+}
 float g_rolloff = 1;  // the listener's rolloff factor (IDirectSound_SetRolloffFactor): 1 halves the level each doubling
 // Completed packets' callbacks, run as the XDK runs them: in DirectSoundDoWork on the title's thread, so they never
 // overlap the title's own stream code. A stream flushed or released runs its own at once, before it is gone.
@@ -337,7 +352,8 @@ constexpr float kMixBinGain = 1.0f / float(1u << XDK_DSound_MixBinHeadroom);
 constexpr uint32_t kMixChannels = 6;
 Voice* Find(uint32_t obj);
 
-void Levels(Voice& v, float g[kMixChannels][2]) {
+void Levels(Voice& v, float g[kMixChannels][2], float* send = nullptr) {
+    if (send) *send = 0;
     // into a submix buffer: the voice's own level, then the buffer's (its volume, mix bins and 3D place) for every channel,
     // a mix of all the voice's channels in the buffer's one
     if (v.out && v.out != v.obj) {
@@ -391,6 +407,12 @@ void Levels(Voice& v, float g[kMixChannels][2]) {
             if (!speakers || b == 2 || (b & 1)) g[c][1] = std::max(g[c][1], x);
         }
     }
+    // the send to the reverb: the voice's level in that bin, as its speaker bins have theirs
+    if (send && ReverbOn() && g_reverb.On()) {
+        const int rb = app::kGame.reverb_send;
+        for (uint32_t s = 0; s < n; s++)
+            if (bin[s] == rb && v.nbins) *send = Db(v.bin_mb[rb]) * v.volume * v.headroom * kMixBinGain * stream_level;
+    }
     if (!v.is3d || v.mode == 2) return;
     bool rel = v.mode == 1;  // the position is already in listener space
     float d[3] = {v.p[0], v.p[1], v.p[2]};
@@ -416,6 +438,7 @@ void Levels(Voice& v, float g[kMixChannels][2]) {
         g[c][0] *= att * std::min(1.0f, 1.0f - pan);
         g[c][1] *= att * std::min(1.0f, 1.0f + pan);
     }
+    if (send) *send *= att;
 }
 
 // a stream goes quiet: the synch hold ends, a started one loses its pause as well
@@ -491,12 +514,14 @@ void Render(float* out, uint32_t frames) {
         const char* e = std::getenv("XBE_DSOUND_SOLO");
         return e ? uint32_t(std::strtoul(e, nullptr, 16)) : 0u;
     }();
+    static std::vector<float> to_reverb;
+    to_reverb.assign(frames, 0.0f);
     for (auto& [obj, v] : g_voices) {
         if (v.paused || v.sync || (!v.stream && !v.playing)) continue;
         if (solo_tag >= 0 && long(v.tag) != solo_tag) continue;
         if (solo_obj && obj != solo_obj) continue;
-        float g[kMixChannels][2];
-        Levels(v, g);
+        float g[kMixChannels][2], send = 0;
+        Levels(v, g, &send);
         const uint32_t nch = std::min<uint32_t>(std::max<uint32_t>(v.channels, 1), kMixChannels);
         uint32_t base = v.data + v.play_start;
         double step = double(v.freq ? v.freq : v.rate) / audio::kRate;
@@ -544,17 +569,41 @@ void Render(float* out, uint32_t frames) {
                 at = f;
                 next = f + 1 < end ? f + 1 : v.looping ? start : f;
             }
-            float t = float(v.pos - f), l = 0, r = 0;
+            float t = float(v.pos - f), l = 0, r = 0, mono = 0;
             for (uint32_t c = 0; c < nch; c++) {
-                if (g[c][0] == 0 && g[c][1] == 0) continue;
+                if (g[c][0] == 0 && g[c][1] == 0 && send == 0) continue;
                 float a = Sample(v, from, at, int(c)), a1 = Sample(v, next_from, next, int(c));
                 a += (a1 - a) * t;
                 l += a * g[c][0];
                 r += a * g[c][1];
+                mono += a;
             }
+            if (send != 0) to_reverb[i] += mono * send / float(nch);
             out[i * 2] += l;
             out[i * 2 + 1] += r;
             v.pos += step;
+        }
+    }
+    if (ReverbOn()) {
+        // XBE_DSOUND_FX_LOG: the mix's level with and without the reverb, every 5 s
+        static double dry = 0, wet = 0, sent = 0;
+        static uint64_t counted = 0;
+        const bool measure = FxLog() && g_reverb.On();
+        if (measure)
+            for (uint32_t i = 0; i < frames; i++)
+                dry += double(out[2 * i]) * out[2 * i], sent += double(to_reverb[i]) * to_reverb[i];
+        const float level = app::kGame.reverb_level ? std::max(app::kGame.reverb_level(), 0.0f) : 1.0f;
+        if (level != 1.0f)
+            for (uint32_t i = 0; i < frames; i++) to_reverb[i] *= level;
+        if (level > 0) g_reverb.Process(to_reverb.data(), out, frames);
+        if (measure) {
+            for (uint32_t i = 0; i < frames; i++) wet += double(out[2 * i]) * out[2 * i];
+            if ((counted += frames) >= uint64_t(audio::kRate) * 5) {
+                LOGR("dsound fx: reverb: send %.1f dB, mix %.1f dB dry, %.1f dB with the reverb", 10 * std::log10(sent / counted + 1e-20),
+                     10 * std::log10(dry / counted + 1e-20), 10 * std::log10(wet / counted + 1e-20));
+                dry = wet = sent = 0;
+                counted = 0;
+            }
         }
     }
     for (uint32_t i = 0; i < frames * 2; i++) out[i] = std::clamp(out[i], -1.0f, 1.0f);
@@ -806,7 +855,29 @@ HLE_STDCALL(IDirectSound_GetSpeakerConfig, 2) {
     W32(a[1], 0);  // DSSPEAKER_STEREO
     return 0;
 }
-HLE_STDCALL(IDirectSound_SetEffectData, 6) { return 0; }
+
+static void FxLogBins(const char* what, const Voice& v) {
+    if (!FxLog()) return;
+    std::string bins;
+    for (uint32_t i = 0; i < v.nbins; i++) bins += std::to_string(v.bin[i]) + ":" + std::to_string(v.bin_mb[v.bin[i]]) + " ";
+    static std::mutex m;
+    static std::map<std::string, int> seen;
+    std::lock_guard<std::mutex> hold(m);
+    const std::string key = std::string(what) + (v.stream ? " stream " : " buffer ") + std::to_string(v.channels) + "ch " + bins;
+    if (seen[key]++ < 3) LOGR("dsound fx: %s %08X %uch %u Hz bins %s", what, v.obj, v.channels, v.rate, bins.c_str());
+}
+HLE_STDCALL(IDirectSound_SetEffectData, 6) {
+    if (FxLog()) {
+        std::string w;
+        for (uint32_t i = 0; i < std::min<uint32_t>(a[4] / 4, 16); i++) {
+            char b[16];
+            std::snprintf(b, sizeof b, "%08X ", R32(a[3] + i * 4));
+            w += b;
+        }
+        LOGR("dsound fx: SetEffectData effect %u offset %X size %X flags %X: %s", a[1], a[2], a[4], a[5], w.c_str());
+    }
+    return 0;
+}
 // (effect index, description, raw data out): the effects image is not run, as IDirectSound_SetEffectData
 HLE_STDCALL(XAudioSetEffectData, 3) { return 0; }
 HLE_STDCALL(IDirectSound_EnableHeadphones, 2) { return 0; }
@@ -820,7 +891,27 @@ HLE_STDCALL(IDirectSound_SetRolloffFactor, 3) {
 }
 HLE_STDCALL(IDirectSound_SetDistanceFactor, 3) { return 0; }
 HLE_STDCALL(IDirectSound_SetVelocity, 5) { return 0; }
-HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3) { return 0; }
+HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3) {
+    if (a[1] && ReverbOn()) {
+        const uint32_t l = a[1];
+        xdk::I3dl2 p;
+        p.room = int32_t(R32(l)), p.room_hf = int32_t(R32(l + 4)), p.rolloff = F32(R32(l + 8));
+        p.decay = F32(R32(l + 12)), p.hf_ratio = F32(R32(l + 16)), p.reflections = int32_t(R32(l + 20));
+        p.reflections_delay = F32(R32(l + 24)), p.reverb = int32_t(R32(l + 28)), p.reverb_delay = F32(R32(l + 32));
+        p.diffusion = F32(R32(l + 36)), p.density = F32(R32(l + 40)), p.hf_reference = F32(R32(l + 44));
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        g_reverb.Set(p);
+        LOGR_FIRST(16, "dsound: I3DL2 reverb: room %d, decay %.2f s, reverb %d", p.room, p.decay, p.reverb);
+    }
+    if (FxLog() && a[1]) {
+        const uint32_t l = a[1];
+        LOGR("dsound fx: I3DL2 listener room %d roomHF %d rolloff %.2f decay %.2f s HFratio %.2f reflections %d delay %.3f "
+             "reverb %d delay %.3f diffusion %.0f density %.0f HFref %.0f",
+             int32_t(R32(l)), int32_t(R32(l + 4)), F32(R32(l + 8)), F32(R32(l + 12)), F32(R32(l + 16)), int32_t(R32(l + 20)),
+             F32(R32(l + 24)), int32_t(R32(l + 28)), F32(R32(l + 32)), F32(R32(l + 36)), F32(R32(l + 40)), F32(R32(l + 44)));
+    }
+    return 0;
+}
 HLE_STDCALL(IDirectSound_SetPosition, 5) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     for (int i = 0; i < 3; i++) g_listener[i] = F32(a[1 + i]);
@@ -954,6 +1045,7 @@ BUFFER(SetBufferData, 3) {
     return 0;
 }
 BUFFER(Play, 4) {
+    FxLogBins("play", v);
     if (DsoundLog()) LOG_FIRST(8, "dsound: Play %08X flags %X", v.obj, a[3]);
     v.playing = true;
     v.looping = a[3] & 1;
@@ -1061,17 +1153,26 @@ BUFFER(Use3DVoiceData, 2) { return 0; }
 // (this, 3D voice data: flags, then the values they select): copied into the console voice's 3D block, which a host
 // voice does not have; XACT calls it after its own 3D calculation (Forza 0x3F2FD5, the stream's 0x3F3052)
 BUFFER(Set3DVoiceData, 2) { return 0; }
-BUFFER(SetFilter, 2) { return 0; }
+BUFFER(SetFilter, 2) {
+    if (FxLog() && a[1]) {
+        const uint32_t f = a[1];
+        LOGR_FIRST(60, "dsound fx: %s SetFilter %08X mode %u q %u coef %08X %08X %08X %08X", "BUFFER", a[0], R32(f), R32(f + 4),
+                   R32(f + 8), R32(f + 12), R32(f + 16), R32(f + 20));
+    }
+    return 0;
+}
 BUFFER(SetHeadroom, 2) {
     v.headroom = Db(-int32_t(a[1]));
     return 0;
 }
 BUFFER(SetMixBinVolumes, 2) {
     SetBinVolumes(v, a[1]);
+    FxLogBins("volumes", v);
     return 0;
 }
 BUFFER(SetMixBins, 2) {
     SetBins(v, a[1]);
+    FxLogBins("bins", v);
     return 0;
 }
 BUFFER(SetMaxDistance, 3) {
@@ -1094,7 +1195,15 @@ BUFFER(SetPosition, 5) {
     return 0;
 }
 BUFFER(SetVelocity, 5) { return 0; }
-BUFFER(SetI3DL2Source, 3) { return 0; }
+BUFFER(SetI3DL2Source, 3) {
+    if (FxLog() && a[1]) {
+        static int n = 0;
+        if (n++ < 40)
+            LOGR("dsound fx: I3DL2 source %08X direct %d directHF %d room %d roomHF %d", v.obj, int32_t(R32(a[1])),
+                 int32_t(R32(a[1] + 4)), int32_t(R32(a[1] + 8)), int32_t(R32(a[1] + 12)));
+    }
+    return 0;
+}
 // (this, DS3DBUFFER, apply): position at +4, distances at +0x34 and +0x38, mode at +0x3C
 BUFFER(SetAllParameters, 3) {
     for (int i = 0; i < 3; i++) v.p[i] = F32(R32(a[1] + 4 + i * 4));
@@ -1253,7 +1362,14 @@ STREAM(SetFrequency, 2) {
     v.freq = a[1];
     return 0;
 }
-STREAM(SetFilter, 2) { return 0; }
+STREAM(SetFilter, 2) {
+    if (FxLog() && a[1]) {
+        const uint32_t f = a[1];
+        LOGR_FIRST(60, "dsound fx: %s SetFilter %08X mode %u q %u coef %08X %08X %08X %08X", "STREAM", a[0], R32(f), R32(f + 4),
+                   R32(f + 8), R32(f + 12), R32(f + 16), R32(f + 20));
+    }
+    return 0;
+}
 // the library's own writes voice registers a host stream does not have; envelopes and the LFO are not played
 HLE_STDCALL(IDirectSoundStream_SetEG, 2) { return 0; }
 HLE_STDCALL(IDirectSoundStream_SetLFO, 2) { return 0; }
@@ -1280,10 +1396,12 @@ STREAM(SetHeadroom, 2) {
 }
 STREAM(SetMixBinVolumes, 2) {
     SetBinVolumes(v, a[1]);
+    FxLogBins("volumes", v);
     return 0;
 }
 STREAM(SetMixBins, 2) {
     SetBins(v, a[1]);
+    FxLogBins("bins", v);
     return 0;
 }
 STREAM(SetMode, 3) {
@@ -1310,7 +1428,15 @@ STREAM(SetPosition, 5) {
     return 0;
 }
 STREAM(SetVelocity, 5) { return 0; }
-STREAM(SetI3DL2Source, 3) { return 0; }
+STREAM(SetI3DL2Source, 3) {
+    if (FxLog() && a[1]) {
+        static int n = 0;
+        if (n++ < 40)
+            LOGR("dsound fx: I3DL2 source %08X direct %d directHF %d room %d roomHF %d", v.obj, int32_t(R32(a[1])),
+                 int32_t(R32(a[1] + 4)), int32_t(R32(a[1] + 8)), int32_t(R32(a[1] + 12)));
+    }
+    return 0;
+}
 
 namespace dsound {
 struct HostState {
