@@ -1,7 +1,13 @@
 // mixer output through SDL's audio stream (Core Audio on macOS), in place of audio/xaudio2.cpp
 #include <SDL3/SDL.h>
+#ifdef __APPLE__
+#include <pthread.h>
+#include <sys/qos.h>
+#endif
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #include <vector>
 
@@ -26,21 +32,42 @@ constexpr int kPiece = int(kRate / 100) * 2 * int(sizeof(float));
 constexpr int kAhead = 4;
 
 void Pump(Output* o, SDL_AudioStream* stream) {
+    // macOS: an ordinary thread's 2 ms sleep came back 15-33 ms late (timer coalescing, App Nap, efficiency cores),
+    // which emptied the queue: crackles. The mixer's thread asks for the scheduling an audio thread gets.
+    if (!SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_TIME_CRITICAL))
+        LOGI("audio: the mixer thread's priority was not raised: %s", SDL_GetError());
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+    using clock = std::chrono::steady_clock;
     uint32_t dry = 0;  // times the queue was found empty in the last 10 s (each likely a gap heard)
-    auto report = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    // XBE_AUDIO_STATS=1: every 10 s, the slowest mix of a 10 ms piece, the latest wake from a 2 ms sleep, and the
+    // least queued ahead (ms), to tell a slow mixer from a late thread
+    static const bool stats = [] { const char* e = std::getenv("XBE_AUDIO_STATS"); return e && *e == '1'; }();
+    double slowest = 0, latest = 0;
+    int least = kPiece * kAhead;
+    auto report = clock::now() + std::chrono::seconds(10);
     for (;;) {
-        if (auto now = std::chrono::steady_clock::now(); now >= report) {
+        if (auto now = clock::now(); now >= report) {
             if (dry) LOGR("audio: the output ran dry %u times in the last 10 s", dry);
-            dry = 0;
+            if (stats)
+                LOGR("audio stats: slowest mix %.2f ms, latest wake %.2f ms late, least ahead %.1f ms", slowest, latest,
+                     least * 10.0 / kPiece);
+            dry = 0, slowest = latest = 0, least = kPiece * kAhead;
             report = now + std::chrono::seconds(10);
         }
         int queued = SDL_GetAudioStreamQueued(stream);
+        if (!app::Paused()) least = std::min(least, queued);
         if (queued >= kPiece * kAhead || app::Paused()) {
+            auto before = clock::now();
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            latest = std::max(latest, std::chrono::duration<double, std::milli>(clock::now() - before).count() - 2);
             continue;
         }
         if (queued == 0) dry++;
+        auto before = clock::now();
         o->render(o->buf.data(), kRate / 100);
+        slowest = std::max(slowest, std::chrono::duration<double, std::milli>(clock::now() - before).count());
         SDL_PutAudioStreamData(stream, o->buf.data(), kPiece);
     }
 }

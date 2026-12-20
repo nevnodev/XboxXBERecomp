@@ -625,6 +625,18 @@ void Render(float* out, uint32_t frames) {
             }
         }
     }
+    // XBE_AUDIO_STATS=1: samples past full scale (clipped here, heard as crackle), every 10 s
+    static const bool stats = [] { const char* e = std::getenv("XBE_AUDIO_STATS"); return e && *e == '1'; }();
+    static uint64_t clipped = 0, mixed = 0;
+    static float peak = 0;
+    if (stats) {
+        for (uint32_t i = 0; i < frames * 2; i++)
+            if (std::fabs(out[i]) > 1.0f) clipped++, peak = std::max(peak, std::fabs(out[i]));
+        if ((mixed += frames) >= uint64_t(audio::kRate) * 10) {
+            LOGR("audio stats: %llu samples clipped in the last 10 s (peak %.2f)", (unsigned long long)clipped, peak);
+            clipped = mixed = 0, peak = 0;
+        }
+    }
     for (uint32_t i = 0; i < frames * 2; i++) out[i] = std::clamp(out[i], -1.0f, 1.0f);
     // XBE_DSOUND_DUMP=<file>: the mix as heard, raw 48 kHz stereo float, to check what plays without listening
     static std::FILE* dump = [] {
