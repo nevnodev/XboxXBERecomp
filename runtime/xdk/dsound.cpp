@@ -250,6 +250,9 @@ std::recursive_mutex g_lock;
 std::map<uint32_t, Voice> g_voices;
 float g_listener[3] = {}, g_front[3] = {0, 0, 1}, g_top[3] = {0, 1, 0};
 // XBE_DSOUND_FX_LOG=1: what a title asks of the effects (reverb settings, effect data, voices' sends), for study
+}  // namespace
+static void FxDumpSegments(const char* why);
+namespace {
 bool FxLog() {
     static const bool on = std::getenv("XBE_DSOUND_FX_LOG") != nullptr;
     return on;
@@ -892,6 +895,7 @@ HLE_STDCALL(IDirectSound_SetRolloffFactor, 3) {
 HLE_STDCALL(IDirectSound_SetDistanceFactor, 3) { return 0; }
 HLE_STDCALL(IDirectSound_SetVelocity, 5) { return 0; }
 HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3) {
+    FxDumpSegments("listener");
     if (a[1] && ReverbOn()) {
         const uint32_t l = a[1];
         xdk::I3dl2 p;
@@ -945,6 +949,27 @@ HLE_STDCALL(IDirectSound_SynchPlayback, 1) {
 
 // Effects run on the console's DSP and are not reproduced.
 // the descriptor keeps the image's effect list so the title finds its indices, every segment points at zeroed memory
+static uint32_t g_fx_desc = 0;  // the last effects image's descriptor (XBE_DSOUND_FX_LOG dumps what a title wrote there)
+static void FxDumpSegments(const char* why) {
+    if (!FxLog() || !g_fx_desc) return;
+    const uint32_t count = R32(g_fx_desc);
+    for (uint32_t i = 0; i < count; i++)
+        for (int k = 0; k < 4; k++) {
+            const uint32_t seg = R32(g_fx_desc + 8 + i * 32 + k * 8), size = R32(g_fx_desc + 8 + i * 32 + k * 8 + 4);
+            std::string w;
+            uint32_t nz = 0;
+            for (uint32_t o = 0; o + 4 <= std::min(size, 0x400u); o += 4)
+                if (uint32_t v = R32(seg + o)) {
+                    nz++;
+                    if (w.size() < 1500) {
+                        char b[24];
+                        std::snprintf(b, sizeof b, "%X=%X ", o, v);
+                        w += b;
+                    }
+                }
+            if (nz) LOGR("dsound fx: %s: effect %u segment %d (%X bytes): %u set: %s", why, i, k, size, nz, w.c_str());
+        }
+}
 static uint32_t EffectsDesc(const std::vector<uint8_t>& img, const char* name) {
     XDK_REQUIRE("dsound", XDK_KEY(EffectsImage_Skip0), XDK_KEY(EffectsImage_Skip1), XDK_KEY(EffectsImage_Desc));
     auto u32 = [&](size_t o) { uint32_t v = 0; if (o + 4 <= img.size()) std::memcpy(&v, &img[o], 4); return v; };
@@ -952,6 +977,7 @@ static uint32_t EffectsDesc(const std::vector<uint8_t>& img, const char* name) {
     uint32_t count = std::min<uint32_t>(u32(t), 64);
     LOGI("dsound: effects image %s, %u effects", name, count);
     uint32_t desc = mem::AllocSystem(8 + std::max(count, 1u) * 32);
+    g_fx_desc = desc;
     W32(desc, count);
     W32(desc + 4, u32(t + 4));
     for (uint32_t i = 0; i < count; i++) {
@@ -985,16 +1011,24 @@ HLE_STDCALL(XAudioDownloadEffectsImage, 4) {
 // (this, image, size, location, descriptor out): the title loaded the image itself
 HLE_STDCALL(IDirectSound_DownloadEffectsImage, 5) {
     std::vector<uint8_t> img(static_cast<uint8_t*>(HostPtr(a[1])), static_cast<uint8_t*>(HostPtr(a[1])) + a[2]);
+    if (FxLog()) {  // the image as the title gave it, for study
+        if (FILE* f = std::fopen("dsound_fx_image.bin", "wb")) std::fwrite(img.data(), 1, img.size(), f), std::fclose(f);
+    }
     uint32_t desc = EffectsDesc(img, "from memory");
     if (a[4]) W32(a[4], desc);
     return 0;
 }
 // (this, effect, offset, data, size): SetEffectData keeps nothing, so effect memory reads as zero
 HLE_STDCALL(IDirectSound_GetEffectData, 5) {
+    LOGR_FIRST(40, "dsound fx: GetEffectData effect %u offset %X size %X", a[1], a[2], a[4]);
     if (a[3]) std::memset(HostPtr(a[3]), 0, a[4]);
     return 0;
 }
-HLE_STDCALL(IDirectSound_CommitEffectData, 1) { return 0; }
+HLE_STDCALL(IDirectSound_CommitEffectData, 1) {
+    LOGR_FIRST(20, "dsound fx: CommitEffectData");
+    FxDumpSegments("commit");
+    return 0;
+}
 // (this, DSOUTPUTLEVELS out, reset peaks): 16 dwords of meters, silent
 HLE_STDCALL(IDirectSound_GetOutputLevels, 3) {
     if (a[1]) std::memset(HostPtr(a[1]), 0, 64);
