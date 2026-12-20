@@ -233,6 +233,7 @@ void RestoreFilePositions(const std::vector<std::pair<std::weak_ptr<Object>, uin
 // boot
 bool Boot(std::vector<uint8_t> xbe, const std::string& xbe_name, const std::string& game_dir, const std::string& data_dir);
 [[noreturn]] void Shutdown(int code);
+void AtShutdown(void (*fn)());  // run by Shutdown, in order, before the process ends (a title's clean-up)
 // the executable recompiled from an Xbox image path (D:\\default.xbe), null when there is none
 const char* ImageExe(std::string xbe_path);
 [[noreturn]] void Relaunch(const char* exe);

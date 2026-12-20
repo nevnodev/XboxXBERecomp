@@ -2,6 +2,8 @@
 #include <cstring>
 #include <cstdlib>
 #include <fstream>
+#include <mutex>
+#include <vector>
 
 #include "app/app.h"
 #include "kernel/kernel.h"
@@ -233,7 +235,23 @@ void Relaunch(const char* exe) {
 #endif
 }
 
+namespace {
+std::mutex g_at_lock;
+std::vector<void (*)()> g_at_shutdown;
+}  // namespace
+
+void AtShutdown(void (*fn)()) {
+    std::lock_guard<std::mutex> hold(g_at_lock);
+    g_at_shutdown.push_back(fn);
+}
+
 void Shutdown(int code) {
+    std::vector<void (*)()> fns;
+    {
+        std::lock_guard<std::mutex> hold(g_at_lock);
+        fns.swap(g_at_shutdown);
+    }
+    for (void (*fn)() : fns) fn();
     LOGR("Exit (%d)", code);
     logx::Flush();
     std::_Exit(code);
