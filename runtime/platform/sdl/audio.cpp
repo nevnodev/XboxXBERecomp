@@ -29,7 +29,7 @@ struct Output {
 // device needs that moment), so a slow mix (the title's sound thread holding the mixer) emptied the device: crackles.
 // Paused (app::Paused), nothing is pulled and the title's sample clock stands still.
 constexpr int kPiece = int(kRate / 100) * 2 * int(sizeof(float));
-constexpr int kAhead = 4;
+constexpr int kAhead = 6, kLow = 1;  // at most 60 ms queued; under 10 ms, mixed at once
 
 void Pump(Output* o, SDL_AudioStream* stream) {
     // macOS: an ordinary thread's 2 ms sleep came back 15-33 ms late (timer coalescing, App Nap, efficiency cores),
@@ -47,6 +47,7 @@ void Pump(Output* o, SDL_AudioStream* stream) {
     double slowest = 0, latest = 0;
     int least = kPiece * kAhead;
     auto report = clock::now() + std::chrono::seconds(10);
+    auto due = clock::now();  // when the next piece is to be mixed
     for (;;) {
         if (auto now = clock::now(); now >= report) {
             if (dry) LOGR("audio: the output ran dry %u times in the last 10 s", dry);
@@ -58,13 +59,21 @@ void Pump(Output* o, SDL_AudioStream* stream) {
         }
         int queued = SDL_GetAudioStreamQueued(stream);
         if (!app::Paused()) least = std::min(least, queued);
-        if (queued >= kPiece * kAhead || app::Paused()) {
+        // one piece every 10 ms by the clock, not several at once when Core Audio takes a large slice: a title that
+        // mixes its own sound into a short looping buffer (Fight Night's is 50 ms) writes a little ahead of the play
+        // position each 10 ms, and a burst of pieces read past what it had written (old data: crackles at the seams).
+        // Ahead of the clock only when the queue runs low.
+        const auto now = clock::now();
+        if (now - due > std::chrono::milliseconds(50)) due = now;  // a stall (paused, a slow start): the clock again
+        const bool low = queued < kPiece * kLow;
+        if (queued >= kPiece * kAhead || app::Paused() || (!low && now < due)) {
             auto before = clock::now();
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             latest = std::max(latest, std::chrono::duration<double, std::milli>(clock::now() - before).count() - 2);
             continue;
         }
         if (queued == 0) dry++;
+        due += std::chrono::milliseconds(10);
         auto before = clock::now();
         o->render(o->buf.data(), kRate / 100);
         slowest = std::max(slowest, std::chrono::duration<double, std::milli>(clock::now() - before).count());

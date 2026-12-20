@@ -277,6 +277,7 @@ std::deque<Done> g_done;
 std::condition_variable_any g_done_cv;
 thread_local std::vector<Done> t_flushed;  // run by the STREAM call that flushed them, once g_lock is let go
 std::atomic<int64_t> g_pumped{0};          // the last DirectSoundDoWork, steady ms
+int64_t NowMs();
 bool g_started = false;
 uint32_t g_ds = 0;
 
@@ -545,6 +546,18 @@ void Render(float* out, uint32_t frames) {
                     f = uint32_t(v.pos);
                 }
                 if (v.packets.empty()) {
+                    // XBE_AUDIO_STATS=1: a playing stream the title did not feed in time (the rest of this piece silent)
+                    static const bool stats = std::getenv("XBE_AUDIO_STATS") != nullptr;
+                    if (!v.ending && v.active && i > 0 && stats) {
+                        static int64_t last = 0;
+                        static uint32_t starved = 0;
+                        starved++;
+                        if (NowMs() - last >= 2000) {
+                            LOGR("audio stats: stream %08X ran out of packets (%u times; max %u queued, %u frames into a %u-frame piece, title's DoWork %lld ms ago)",
+                                 obj, starved, v.max_packets, i, frames, (long long)(NowMs() - g_pumped));
+                            last = NowMs();
+                        }
+                    }
                     v.pos = 0;
                     if (v.ending) Deactivate(v);
                     break;
@@ -1161,6 +1174,21 @@ BUFFER(GetStatus, 2) {
 }
 BUFFER(GetCurrentPosition, 3) {
     uint32_t p = BytesOf(v, uint32_t(v.pos));
+    static const bool stats = std::getenv("XBE_AUDIO_STATS") != nullptr;
+    if (stats) {  // how often a title asks, and how far the play position moved between asks
+        static int64_t last = 0, report = 0;
+        static uint32_t calls = 0, last_p = 0, most = 0;
+        static int64_t longest = 0;
+        const int64_t now = NowMs();
+        if (last) longest = std::max(longest, now - last);
+        if (calls && v.play_len) most = std::max(most, (p + v.play_len - last_p) % v.play_len);
+        calls++, last = now, last_p = p;
+        if (now - report >= 10000) {
+            LOGR("audio stats: GetCurrentPosition %08X: %u calls, longest gap %lld ms, most moved %u bytes (buffer %u, align %u)",
+                 v.obj, calls, (long long)longest, most, v.play_len, v.align);
+            calls = 0, longest = 0, most = 0, report = now;
+        }
+    }
     if (a[1]) W32(a[1], p);
     if (a[2]) W32(a[2], v.play_len ? (p + BytesOf(v, 64 * 4)) % v.play_len : 0);
     return 0;

@@ -131,6 +131,12 @@ void Spawn(std::function<void()> fn) {
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 64u << 20);
+#ifdef __APPLE__
+    // macOS gives an ordinary thread efficiency cores and coalesced timers: a title's sound thread, filling its
+    // buffer ahead of the play position, woke too late and the buffer played old data (crackles). A console's
+    // threads all run on a dedicated machine, so they all get the scheduling of an app's interactive work.
+    pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     pthread_t th;
     pthread_create(&th, &attr, [](void* p) -> void* {
         std::unique_ptr<std::function<void()>> g(static_cast<std::function<void()>*>(p));

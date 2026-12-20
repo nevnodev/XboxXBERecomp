@@ -1,3 +1,7 @@
+#ifdef __APPLE__
+#include <pthread.h>
+#include <sys/qos.h>
+#endif
 #include <algorithm>
 #include <chrono>
 #include <map>
@@ -439,7 +443,12 @@ void SetTimer(ObjectRef timer, int64_t due, int32_t period_ms, uint32_t dpc, std
     std::lock_guard<std::mutex> lock(g_timer_lock);
     if (!g_timer_thread) {
         g_timer_thread = true;
-        std::thread(TimerLoop).detach();
+        std::thread([] {
+#ifdef __APPLE__
+            pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);  // a title's timed waits on time (threads.cpp)
+#endif
+            TimerLoop();
+        }).detach();
     }
     {
         std::lock_guard<std::mutex> dl(g_dispatch);
