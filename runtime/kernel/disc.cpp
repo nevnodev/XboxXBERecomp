@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <mutex>
 #include <thread>
 #include <cctype>
 #include <cstring>
@@ -200,13 +201,29 @@ const Disc::Entry* Disc::Find(std::string_view path) const {
 }
 
 uint32_t Disc::Read(const Entry& file, uint64_t pos, void* out, uint32_t len) const {
-    if (file.dir || pos >= file.size) return 0;
-    if (file.replaced) {
-        const uint32_t n = uint32_t(std::min<uint64_t>(len, file.size - pos));
-        std::memcpy(out, file.replaced->data() + pos, n);
+    if (file.dir) return 0;
+    if (file.watch) (*file.watch)(pos, len);
+    // what Replace, Compose and SetPiece change while the game runs is taken once, whole, for this read
+    if (auto replaced = std::atomic_load(&file.replaced)) {
+        if (pos >= replaced->size()) return 0;
+        const uint32_t n = uint32_t(std::min<uint64_t>(len, replaced->size() - pos));
+        std::memcpy(out, replaced->data() + pos, n);
         return n;
     }
-    return ReadAt(file.offset + pos, out, uint32_t(std::min<uint64_t>(len, file.size - pos)));
+    if (pos >= file.size) return 0;
+    const uint32_t n = uint32_t(std::min<uint64_t>(len, file.size - pos));
+    if (auto pieces = std::atomic_load(&file.pieces)) {
+        uint8_t* o = static_cast<uint8_t*>(out);
+        std::memset(o, 0, n);
+        for (const Piece& p : *pieces) {
+            const uint64_t from = std::max(pos, p.at), to = std::min(pos + n, p.at + p.size);
+            if (from >= to) continue;
+            if (p.bytes) std::memcpy(o + (from - pos), p.bytes->data() + (from - p.at), size_t(to - from));
+            else ReadAt(p.image + (from - p.at), o + (from - pos), uint32_t(to - from));
+        }
+        return n;
+    }
+    return ReadAt(file.offset + pos, out, n);
 }
 
 bool Disc::Load(std::string_view path, std::vector<uint8_t>& out) const {
@@ -216,11 +233,56 @@ bool Disc::Load(std::string_view path, std::vector<uint8_t>& out) const {
     return Read(*e, 0, out.data(), e->size) == e->size;
 }
 
-bool Disc::Replace(std::string_view path, std::shared_ptr<const std::vector<uint8_t>> bytes) {
+Disc::Entry* Disc::FindFile(std::string_view path) {
     Entry* e = const_cast<Entry*>(Find(path));
-    if (!e || e->dir || !bytes || bytes->size() > 0xFFFFFFFFull) return false;
-    e->size = uint32_t(bytes->size());
-    e->replaced = std::move(bytes);
+    return e && !e->dir ? e : nullptr;
+}
+
+bool Disc::Replace(std::string_view path, std::shared_ptr<const std::vector<uint8_t>> bytes) {
+    Entry* e = FindFile(path);
+    if (!e || !bytes || bytes->size() > 0xFFFFFFFFull) return false;
+    const uint32_t size = uint32_t(bytes->size());
+    std::atomic_store(&e->replaced, std::shared_ptr<const std::vector<uint8_t>>(std::move(bytes)));
+    std::atomic_ref<uint32_t>(e->size).store(size);
+    return true;
+}
+
+bool Disc::Compose(std::string_view path, uint32_t size, std::vector<Piece> pieces) {
+    Entry* e = FindFile(path);
+    if (!e || std::atomic_load(&e->replaced)) return false;
+    for (const Piece& p : pieces)
+        if (p.at + p.size > size || (p.bytes && p.bytes->size() < p.size)) return false;
+    std::atomic_store(&e->pieces, std::shared_ptr<const std::vector<Piece>>(
+                                      std::make_shared<const std::vector<Piece>>(std::move(pieces))));
+    std::atomic_ref<uint32_t>(e->size).store(size);
+    return true;
+}
+
+bool Disc::SetPiece(std::string_view path, size_t index, Piece piece) {
+    Entry* e = FindFile(path);
+    if (!e) return false;
+    static std::mutex lock;  // one change at a time; reads take the list as it is
+    std::lock_guard<std::mutex> hold(lock);
+    auto now = std::atomic_load(&e->pieces);
+    if (!now || index >= now->size() || piece.at + piece.size > e->size || (piece.bytes && piece.bytes->size() < piece.size))
+        return false;
+    auto next = std::make_shared<std::vector<Piece>>(*now);
+    (*next)[index] = std::move(piece);
+    std::atomic_store(&e->pieces, std::shared_ptr<const std::vector<Piece>>(std::move(next)));
+    return true;
+}
+
+bool Disc::ImagePlace(std::string_view path, uint64_t& image, uint32_t& size) const {
+    const Entry* e = Find(path);
+    if (!e || e->dir || std::atomic_load(&e->replaced) || std::atomic_load(&e->pieces)) return false;
+    image = e->offset, size = e->size;
+    return true;
+}
+
+bool Disc::Watch(std::string_view path, std::function<void(uint64_t pos, uint32_t len)> fn) {
+    Entry* e = FindFile(path);
+    if (!e) return false;
+    e->watch = std::make_shared<const std::function<void(uint64_t, uint32_t)>>(std::move(fn));
     return true;
 }
 
