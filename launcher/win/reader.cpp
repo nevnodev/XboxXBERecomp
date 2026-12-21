@@ -13,6 +13,7 @@
 #include <thread>
 
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include "screen.h"
 
@@ -41,8 +42,28 @@ bool WriteBuiltIn(const std::filesystem::path& to) {
     out.write(static_cast<const char*>(bytes), SizeofResource(nullptr, r));
     return bool(out);
 }
+// NVDA running: its process (nvda.exe), looked for before anything is written
+bool NvdaProcess() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof e;
+    bool found = false;
+    for (BOOL more = Process32FirstW(snap, &e); more && !found; more = Process32NextW(snap, &e))
+        found = _wcsicmp(e.szExeFile, L"nvda.exe") == 0;
+    CloseHandle(snap);
+    return found;
+}
+// the client, once NVDA runs (looked for again at each word until then, so NVDA started later still speaks): for
+// everyone else nothing is loaded or written, and the launcher is as it was
+std::mutex g_client_lock;
+Nvda g_client;
+bool g_loaded = false;
 const Nvda& Client() {
-    static const Nvda nvda = [] {
+    std::lock_guard hold(g_client_lock);
+    if (g_loaded || !NvdaProcess()) return g_client;
+    g_loaded = true;
+    g_client = [] {
         Nvda c;
         wchar_t path[MAX_PATH];
         DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
@@ -61,7 +82,7 @@ const Nvda& Client() {
         if (!c.test || !c.speak || !c.cancel) c = Nvda{};
         return c;
     }();
-    return nvda;
+    return g_client;
 }
 
 // NVDA is asked on a thread of its own (its calls go to another process): the newest text wins
