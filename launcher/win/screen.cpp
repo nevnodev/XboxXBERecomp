@@ -416,6 +416,7 @@ void ScreenStyle(float scale) {
     s.ScrollbarSize = 14;
     s.GrabMinSize = 12;
     classic::Apply(s);
+    s.Colors[ImGuiCol_NavHighlight] = ImVec4(1.0f, 0.85f, 0.1f, 1.0f);  // the controller's place: a bright yellow frame
     s.ScaleAllSizes(scale);
 }
 
@@ -494,7 +495,7 @@ void DrawScreen(App& app, void* window, ImFont* heading) {
         const bool on = app.page == e.page;
         if (on) side->AddRectFilled(pos, pos + row, kSelect);
         else if (ImGui::IsItemHovered() || focused) side->AddRectFilled(pos, pos + row, kHover);
-        if (focused) side->AddRect(pos, pos + row, kWhite, 0, 0, 2.0f);  // where the controller is
+        if (focused) side->AddRect(pos, pos + row, IM_COL32(255, 217, 26, 255), 0, 0, 3.0f);  // where the controller is
         side->AddText(pos + ImVec2(pad, (row.y - em) * 0.5f), on ? kWhite : kText, e.name);
     }
     to_side = false;
