@@ -455,6 +455,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     ImFont* big = ScreenFonts(fs::path(windir) / "Fonts", scale);
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_device, g_context);
+    ReaderStart();  // read aloud with NVDA (reader.cpp)
 
     for (bool run = true; run;) {
         MSG msg;

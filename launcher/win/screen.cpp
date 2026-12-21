@@ -3,6 +3,8 @@
 #include <imgui_internal.h>
 
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <fstream>
 #include <vector>
 
@@ -20,13 +22,36 @@ constexpr float kBodyFont = 15;
 
 enum Page { kGamePage, kMusicPage, kManagePage, kLogPage };
 
+// the page's words this frame, in order, for the reader (headings, text, results)
+std::string g_words;
+void Note(const std::string& text) {
+    if (text.empty()) return;
+    if (!g_words.empty()) g_words += ' ';
+    g_words += text;
+    const char last = text.back();
+    if (last != '.' && last != '!' && last != '?' && last != ':') g_words += '.';
+}
+
 void TextIn(ImU32 colour, const std::string& text) {
+    Note(text);
     ImGui::PushStyleColor(ImGuiCol_Text, colour);
     ImGui::TextWrapped("%s", text.c_str());
     ImGui::PopStyleColor();
 }
 
+// wrapped text, read aloud with the page
+void Para(const char* fmt, ...) {
+    char buf[2048];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, args);
+    va_end(args);
+    Note(buf);
+    ImGui::TextWrapped("%s", buf);
+}
+
 void Section(const char* title, ImFont* heading) {
+    Note(title);
     ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.5f));
     ImGui::PushFont(heading);
     ImGui::TextColored(Col(kAccent), "%s", title);
@@ -82,6 +107,8 @@ void StepRow(Mark mark, const char* name, const std::string& detail, const Statu
     ImVec2 text = pos + ImVec2(em * 2, (h - em) * 0.5f);
     dl->AddText(text, mark == Mark::Waiting ? kDim : mark == Mark::Working ? kWhite : kText, name);
     std::string right = live && !live->detail.empty() ? live->detail : detail;
+    Note(std::string(name) + (mark == Mark::Done ? ", done" : mark == Mark::Working ? ", working" : ", to do") +
+         (right.empty() ? "" : ": " + right));
     ImVec2 size = ImGui::CalcTextSize(right.c_str());
     dl->AddText(ImVec2(pos.x + w - size.x - em * 0.6f, text.y), mark == Mark::Working ? kAccent : kDim, right.c_str());
 }
@@ -96,12 +123,12 @@ void InstallSection(App& app, ImFont* heading, const Status& st, const std::stri
     const bool legacy = !built && app.builder->Legacy();
     Section(built && !app.update ? "Ready to play" : legacy ? "A faster way to play" : "Getting the game ready", heading);
     if (legacy && !busy) {
-        ImGui::TextWrapped("This version comes ready-made: your PC only builds the game's own code, in a minute or two, "
+        Para("This version comes ready-made: your PC only builds the game's own code, in a minute or two, "
                            "with no build tools to download. Your saves, settings and music are kept, and the game you have "
                            "keeps working until the new one is ready.");
         ImGui::Spacing();
     } else if (!built) {
-        ImGui::TextWrapped("The program comes ready to go, and your PC builds the game's code from your own disc, once. "
+        Para("The program comes ready to go, and your PC builds the game's code from your own disc, once. "
                            "Nothing is installed in Windows, and it all stays in one folder.");
         ImGui::Spacing();
     }
@@ -120,7 +147,7 @@ void InstallSection(App& app, ImFont* heading, const Status& st, const std::stri
         if (feed.fetched && feed.package.Present()) {
             TextIn(kAccent, "A new version of the game is ready to install" + (feed.version.empty() ? std::string() : " (" + feed.version + ")") +
                                 ". Your saves, settings and music are kept.");
-            if (!feed.notes.empty()) ImGui::TextWrapped("%s", feed.notes.c_str());
+            if (!feed.notes.empty()) Para("%s", feed.notes.c_str());
         } else {
             TextIn(kAccent, IsReleaseVersion(app.game.version)
                                 ? "Version " + app.game.version + " is ready to install (yours: " + (was.empty() ? std::string("an earlier one") : was) + "). Your saves, settings and music are kept."
@@ -153,11 +180,11 @@ void GamePage(App& app, void* window, ImFont* heading, const Status& st, const s
         Section("A new version", heading);
         if (app.feed_launcher) {
             TextIn(kAccent, "A new launcher is ready (version " + r.tag + ").");
-            if (!r.notes.empty()) ImGui::TextWrapped("%s", r.notes.c_str());
-            ImGui::TextWrapped("Update the launcher; it then updates the game if that is new too. Your saves and settings are kept.");
+            if (!r.notes.empty()) Para("%s", r.notes.c_str());
+            Para("Update the launcher; it then updates the game if that is new too. Your saves and settings are kept.");
         } else {
             TextIn(kAccent, "Version " + r.tag + " is out (this launcher is " + app.game.version + ").");
-            ImGui::TextWrapped("Update the launcher, then build the game again with the new version. Your saves and settings are kept.");
+            Para("Update the launcher, then build the game again with the new version. Your saves and settings are kept.");
         }
         ImGui::BeginDisabled(busy || r.launcher_url.empty());
         if (ImGui::Button("Update the launcher")) {
@@ -178,7 +205,7 @@ void GamePage(App& app, void* window, ImFont* heading, const Status& st, const s
         TextIn(kGood, app.copy.release);
         TextIn(kDim, U8(app.copy.path));
     } else {
-        ImGui::TextWrapped("Choose your copy of the game: a disc image (.iso) of your own disc, or a folder with the "
+        Para("Choose your copy of the game: a disc image (.iso) of your own disc, or a folder with the "
                            "disc's files. Nothing is copied off the internet: the game comes from your disc.");
         if (!app.copy.error.empty()) TextIn(kBad, app.copy.error);
     }
@@ -204,7 +231,7 @@ void GamePage(App& app, void* window, ImFont* heading, const Status& st, const s
         TextIn(kDim, "Working: see the bar below. It carries on from there next time if you stop it.");
     } else {
         if (!built) {
-            ImGui::TextWrapped("The game is built on this PC from your disc. This downloads about 1.4 GB of build tools "
+            Para("The game is built on this PC from your disc. This downloads about 1.4 GB of build tools "
                                "(Clang, CMake, Git and Microsoft's C++ libraries and Windows SDK) into the tools folder; "
                                "nothing is installed in Windows. The first build takes 30 to 90 minutes and needs about "
                                "3 GB free, plus room for your copy of the game.");
@@ -282,7 +309,7 @@ void GamePage(App& app, void* window, ImFont* heading, const Status& st, const s
 void MusicPage(App& app, void* window, ImFont* heading, const std::string& error, const std::string& done) {
     const bool busy = app.busy;
     Section("Your music", heading);
-    ImGui::TextWrapped("The game plays Xbox custom soundtracks. Choose a folder of your own music: each folder in it "
+    Para("The game plays Xbox custom soundtracks. Choose a folder of your own music: each folder in it "
                        "becomes a soundtrack (MP3, FLAC, OGG, Opus, M4A, AAC, WAV, WMA, AIFF), and the songs in the "
                        "folder itself one more. They are converted for the game (ffmpeg, about 90 MB, downloaded "
                        "the first time; nothing is installed). In the game they are with the custom soundtracks.");
@@ -329,7 +356,7 @@ void ManagePage(App& app, ImFont* heading) {
             ImGui::TableNextColumn();
             TextIn(kDim, name);
             ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", value.c_str());
+            Para("%s", value.c_str());
         };
         row("Launcher", app.game.version);
         std::string version = app.builder->BuiltVersion();
@@ -398,10 +425,66 @@ void LogPage(App& app) {
     {
         std::lock_guard l(app.lock);
         for (const std::string& line : app.log) ImGui::TextUnformatted(line.c_str());
+        Note("The log, newest lines last");
+        for (size_t i = app.log.size() > 5 ? app.log.size() - 5 : 0; i < app.log.size(); i++) Note(app.log[i]);
     }
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - em) ImGui::SetScrollHereY(1.0f);
     ImGui::EndChild();
     ImGui::PopStyleColor();
+}
+
+// what the reader says each frame: the page when it opens (and Y or F2 again), the item the controller or keyboard
+// moves to, a check box's change, each step of the work going on, and how it ended
+void Read(App& app, const std::string& page_name, bool busy, const Status& st, const std::string& error, const std::string& done) {
+    static bool hello = false;
+    static int last_page = -1, intro_frames = 0;
+    static std::string intro, last_result, last_step, last_label;
+    static unsigned last_id = 0;
+    static bool last_checked = false, offer = false;
+    std::string say;
+    if (!hello) {
+        hello = true;
+        last_page = app.page;
+        intro = app.game.title + " launcher. " + page_name + " page. " + g_words +
+                " Move with the arrow keys or the d-pad, press with Enter or A, go back with Escape or B, and hear the "
+                "page again with F2 or Y.";
+        intro_frames = 1;
+    } else if (app.page != last_page) {
+        last_page = app.page;
+        intro = page_name + " page. " + g_words;
+        intro_frames = 1;
+    }
+    const bool offered = app.launcher_update && !app.later;
+    if (offered && !offer) Say("A new launcher is ready. Its Update the launcher button is at the top of the Game page.");
+    offer = offered;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false) || ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
+        say = page_name + " page. " + g_words;
+        if (busy) say += " Working: " + st.step + (st.detail.empty() ? "" : ", " + st.detail) + ".";
+    }
+    const FocusedItem f = Focused();
+    if (f.id && (f.id != last_id || f.label != last_label)) {
+        std::string what = f.label;
+        if (f.raw.find("##section") != std::string::npos) what += f.label == page_name ? " page, open" : " page";
+        else if (f.checkable) what += f.checked ? ", check box, checked" : ", check box, not checked";
+        else what += ", button";
+        if (f.disabled) what += ", unavailable";
+        say += (say.empty() ? "" : " ") + what;
+        last_checked = f.checked;
+    } else if (f.id && f.checkable && f.checked != last_checked) {
+        say += f.checked ? "Checked" : "Not checked";
+        last_checked = f.checked;
+    }
+    if (f.id) last_id = f.id, last_label = f.label;
+    if (!intro.empty()) {  // the page, then the item focus lands on in it (a frame or two later)
+        if (f.id || ++intro_frames > 4) say = intro + (say.empty() ? "" : " " + say), intro.clear();
+        else say.clear();
+    }
+    if (busy && st.step != last_step && !st.step.empty()) say += (say.empty() ? "" : " ") + st.step;
+    last_step = busy ? st.step : std::string();
+    const std::string result = !error.empty() ? "Something went wrong: " + error : done;
+    if (result != last_result && !result.empty() && !busy) say += (say.empty() ? "" : " ") + result;
+    last_result = result;
+    if (!say.empty()) Say(say);
 }
 
 }  // namespace
@@ -466,6 +549,8 @@ void DrawScreen(App& app, void* window, ImFont* heading) {
     std::string version = "Launcher " + app.game.version;
     dl->AddText(origin + ImVec2(size.x - pad - ImGui::CalcTextSize(version.c_str()).x, (head_h - em) * 0.5f), kDim, version.c_str());
 
+    g_words.clear();
+
     // the sections
     struct Entry {
         const char* name;
@@ -475,6 +560,9 @@ void DrawScreen(App& app, void* window, ImFont* heading) {
     if (app.game.music) entries.push_back({"Your music", kMusicPage});
     entries.push_back({"Manage", kManagePage});
     entries.push_back({"Log", kLogPage});
+    std::string entries_names;  // the page now's name
+    for (const Entry& e : entries)
+        if (e.page == app.page) entries_names = e.name;
     ImGui::SetCursorScreenPos(origin + ImVec2(0, head_h + 1));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kSide);
     // (both panes flattened: the d-pad crosses from the sections into the page and back)
@@ -485,10 +573,12 @@ void DrawScreen(App& app, void* window, ImFont* heading) {
     if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) to_side = true;
     for (const Entry& e : entries) {
         ImVec2 pos = ImGui::GetCursorScreenPos(), row(side_w, em * 1.9f);
-        if (ImGui::InvisibleButton(e.name, row)) {
+        if (ImGui::InvisibleButton((std::string(e.name) + "##section").c_str(), row)) {
             to_page = !ImGui::IsMouseReleased(ImGuiMouseButton_Left);  // chosen with the controller or keyboard: into the page
             app.page = e.page;
         }
+        static bool first = true;  // the controller starts on the open page's section
+        if (first && app.page == e.page) ImGui::SetKeyboardFocusHere(-1), first = false;
         const bool focused = ImGui::IsItemFocused() && ImGui::GetIO().NavVisible;
         if (to_side && app.page == e.page) ImGui::SetKeyboardFocusHere(-1), to_side = false;
         ImDrawList* side = ImGui::GetWindowDrawList();
@@ -540,6 +630,7 @@ void DrawScreen(App& app, void* window, ImFont* heading) {
     }
     ImGui::PopItemWidth();
     ImGui::End();
+    Read(app, entries_names, busy, st, error, done);
 }
 
 }  // namespace launcher

@@ -89,4 +89,15 @@ void ScreenStyle(float scale);
 ImFont* ScreenFonts(const fs::path& font_folder, float scale);  // the heading's font; the body's is the default
 void DrawScreen(App& app, void* window, ImFont* heading);
 
+// read aloud for screen reader users (win/reader.cpp: NVDA): the item the controller or keyboard is on, as Dear
+// ImGui's widgets report it, and speech (cutting off what was being said)
+struct FocusedItem {
+    unsigned id = 0;
+    std::string label, raw;  // raw: with its "##" part
+    bool checkable = false, checked = false, disabled = false;
+};
+void ReaderStart();
+FocusedItem Focused();
+void Say(const std::string& text);
+
 }  // namespace launcher

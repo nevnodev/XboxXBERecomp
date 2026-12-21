@@ -8,6 +8,9 @@
 namespace launcher {
 fs::path Pick(void*, bool, const wchar_t*) { return {}; }
 void OpenUrl(const std::string&) {}
+void ReaderStart() {}
+FocusedItem Focused() { return {}; }
+void Say(const std::string&) {}
 void OpenFolder(const fs::path&) {}
 uint64_t FreeBytes(const fs::path&) { return 482ull << 30; }
 bool UpdateLauncher(App&, const Release&, std::string&) { return true; }

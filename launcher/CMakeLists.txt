@@ -74,19 +74,32 @@ if(WIN32)
     file(READ ${LAUNCHER_GAME}/toolchain.json TOOLCHAIN_JSON)
     configure_file(win/embedded.h.in ${CMAKE_BINARY_DIR}/include/embedded.h @ONLY)
     set(ICON "${LAUNCHER_GAME}/icon.ico")
+    set(RC_TEXT "")
     if(EXISTS ${ICON})
-        file(WRITE ${CMAKE_BINARY_DIR}/launcher.rc "1 ICON \"${ICON}\"\n")
+        string(APPEND RC_TEXT "1 ICON \"${ICON}\"\n")
+    endif()
+    # NVDA's controller client built in, for the launcher's reading (win/reader.cpp writes it beside the launcher):
+    # LAUNCHER_NVDA_DLL, the nvdaControllerClient64.dll the game's package ships
+    if(LAUNCHER_NVDA_DLL AND EXISTS "${LAUNCHER_NVDA_DLL}")
+        file(TO_CMAKE_PATH "${LAUNCHER_NVDA_DLL}" NVDA_DLL)
+        string(APPEND RC_TEXT "2 RCDATA \"${NVDA_DLL}\"\n")
+    else()
+        message(STATUS "launcher: no LAUNCHER_NVDA_DLL: it reads aloud only with nvdaControllerClient64.dll beside it")
+    endif()
+    if(RC_TEXT)
+        file(WRITE ${CMAKE_BINARY_DIR}/launcher.rc "${RC_TEXT}")
         set(RC ${CMAKE_BINARY_DIR}/launcher.rc)
     endif()
     file(READ ${LAUNCHER_GAME}/game.json GJ)
     string(JSON SHORT GET "${GJ}" short)
-    add_executable(launcher WIN32 win/main.cpp win/screen.cpp win/platform_win.cpp ${RC}
+    add_executable(launcher WIN32 win/main.cpp win/screen.cpp win/platform_win.cpp win/reader.cpp ${RC}
         ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
         ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
     set_target_properties(launcher PROPERTIES OUTPUT_NAME "${SHORT}Launcher")
     target_include_directories(launcher PRIVATE ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends win ${CMAKE_CURRENT_SOURCE_DIR}/..)
-    target_compile_definitions(launcher PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    # IMGUI_ENABLE_TEST_ENGINE: Dear ImGui's item hooks, which tell the reader each item's label (win/reader.cpp)
+    target_compile_definitions(launcher PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN IMGUI_ENABLE_TEST_ENGINE)
     target_link_libraries(launcher PRIVATE launcher_core winhttp d3d11 dxgi shell32 ole32 comdlg32 dwmapi)
     if(MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # one exe, nothing beside it: the C++ runtime linked in
