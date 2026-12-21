@@ -46,6 +46,7 @@ add_library(launcher_core STATIC
     ${SDK_ROOT}/runtime/kernel/disc.cpp
     # disc.cpp logs a host read it retries (d1b10b1): the runtime's log, never set up here, so its lines go to stderr
     ${SDK_ROOT}/runtime/core/log.cpp
+    core/runtime_stubs.cpp
     ${miniz_SOURCE_DIR}/miniz.c third_party/monocypher/monocypher.c
     ${XZ}/xz_crc32.c ${XZ}/xz_crc64.c ${XZ}/xz_dec_lzma2.c ${XZ}/xz_dec_stream.c ${XZ}/xz_dec_bcj.c)
 target_include_directories(launcher_core PUBLIC

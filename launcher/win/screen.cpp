@@ -476,25 +476,38 @@ void DrawScreen(App& app, void* window, ImFont* heading) {
     entries.push_back({"Log", kLogPage});
     ImGui::SetCursorScreenPos(origin + ImVec2(0, head_h + 1));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kSide);
-    ImGui::BeginChild("##sections", ImVec2(side_w, size.y - head_h - 1), 0, ImGuiWindowFlags_NoScrollbar);
+    // (both panes flattened: the d-pad crosses from the sections into the page and back)
+    ImGui::BeginChild("##sections", ImVec2(side_w, size.y - head_h - 1), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
     ImGui::Dummy(ImVec2(0, em * 0.3f));
+    // B (or Escape) on a page: back to its section
+    static bool to_side = false, to_page = false;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) to_side = true;
     for (const Entry& e : entries) {
         ImVec2 pos = ImGui::GetCursorScreenPos(), row(side_w, em * 1.9f);
-        if (ImGui::InvisibleButton(e.name, row)) app.page = e.page;
+        if (ImGui::InvisibleButton(e.name, row)) {
+            to_page = !ImGui::IsMouseReleased(ImGuiMouseButton_Left);  // chosen with the controller or keyboard: into the page
+            app.page = e.page;
+        }
+        const bool focused = ImGui::IsItemFocused() && ImGui::GetIO().NavVisible;
+        if (to_side && app.page == e.page) ImGui::SetKeyboardFocusHere(-1), to_side = false;
         ImDrawList* side = ImGui::GetWindowDrawList();
         const bool on = app.page == e.page;
         if (on) side->AddRectFilled(pos, pos + row, kSelect);
-        else if (ImGui::IsItemHovered()) side->AddRectFilled(pos, pos + row, kHover);
+        else if (ImGui::IsItemHovered() || focused) side->AddRectFilled(pos, pos + row, kHover);
+        if (focused) side->AddRect(pos, pos + row, kWhite, 0, 0, 2.0f);  // where the controller is
         side->AddText(pos + ImVec2(pad, (row.y - em) * 0.5f), on ? kWhite : kText, e.name);
     }
+    to_side = false;
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
     // the page
     ImGui::SetCursorScreenPos(origin + ImVec2(side_w, head_h + 1));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad * 1.5f, pad));
-    ImGui::BeginChild("##page", ImVec2(size.x - side_w, size.y - head_h - 1 - foot_h), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::BeginChild("##page", ImVec2(size.x - side_w, size.y - head_h - 1 - foot_h),
+                      ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened);
     ImGui::PopStyleVar();
+    if (to_page) ImGui::SetKeyboardFocusHere(), to_page = false;  // the page's first button
     if (app.page == kMusicPage && app.game.music) MusicPage(app, window, heading, error, done);
     else if (app.page == kLogPage) LogPage(app);
     else if (app.page == kManagePage) ManagePage(app, heading);

@@ -446,6 +446,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    // a controller (and the keyboard) moves through the launcher: the d-pad or stick between buttons, A presses, B back
+    // to the sections (screen.cpp); the Win32 backend reads XInput, which a Steam Deck's controls show up as
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
     ScreenStyle(scale);
     wchar_t windir[MAX_PATH];
     GetWindowsDirectoryW(windir, MAX_PATH);
