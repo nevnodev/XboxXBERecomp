@@ -507,6 +507,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 app.error = err;
             }
         }
+        if (app.play_now && !app.busy) {
+            app.play_now = false;
+            std::string err;
+            if (PlayAndWait(app, hwnd, err)) break;
+            std::lock_guard l(app.lock);
+            app.error = err;
+        }
         if (!app.busy && !IsWindowVisible(hwnd)) Sleep(50);
     }
     // closing during a build stops it

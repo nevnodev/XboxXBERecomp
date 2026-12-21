@@ -271,13 +271,7 @@ void GamePage(App& app, void* window, ImFont* heading, const Status& st, const s
     // a game built the old way plays as it is until its update is in place
     ImGui::BeginDisabled(busy || !(built || app.builder->Legacy()) || !app.copy.ok);
     ImGui::PushFont(heading);
-    if (Primary("Play", ImVec2(10 * em, 0))) {
-        std::string e;
-        if (!app.builder->Launch(e)) {
-            std::lock_guard l(app.lock);
-            app.error = e;
-        }
-    }
+    if (Primary("Play", ImVec2(10 * em, 0))) app.play_now = true;  // as a start's play: the launcher hides, then closes
     ImGui::PopFont();
     ImGui::EndDisabled();
     if (app.auto_play) {

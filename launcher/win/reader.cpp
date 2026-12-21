@@ -123,6 +123,10 @@ FocusedItem Focused() {
 
 void Say(const std::string& text) {
     if (text.empty()) return;
+    // only while the launcher is the window in front: never over the game or anything else
+    DWORD front = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &front);
+    if (front != GetCurrentProcessId()) return;
     int n = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
     if (n <= 0) return;
     std::wstring w(size_t(n), L'\0');

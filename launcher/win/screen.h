@@ -52,6 +52,7 @@ struct App {
     // the Play section's button stops it
     bool play_at_start = false;
     std::atomic<bool> auto_play{false};
+    std::atomic<bool> play_now{false};  // Play pressed: main.cpp starts the game, the launcher out of the way until it ends
 
     void Start(std::function<bool(std::string&)> job, std::string done) {
         if (busy) return;
