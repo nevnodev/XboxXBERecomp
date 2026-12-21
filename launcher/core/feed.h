@@ -34,7 +34,9 @@ struct Feed {
 };
 
 // the file beside the launcher; false (error empty) when there is none
-bool LoadFeed(const std::filesystem::path& file, Feed& feed, std::string& error);
+// the file beside the launcher, else built_in (the same lines, built into a launcher its feed hands out:
+// LAUNCHER_FEED_FILE), so a launcher downloaded on its own still finds its feed
+bool LoadFeed(const std::filesystem::path& file, Feed& feed, std::string& error, const std::string& built_in = "");
 // latest.json, its signature checked
 bool FetchFeed(Http& http, Feed& feed, std::string& error);
 // for tests and the signing tool: does sig (64 bytes) sign text with key

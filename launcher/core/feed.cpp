@@ -64,10 +64,12 @@ bool FeedSignatureOk(const uint8_t key[32], const uint8_t sig[64], const std::st
     return crypto_eddsa_check(sig, key, reinterpret_cast<const uint8_t*>(text.data()), text.size()) == 0;
 }
 
-bool LoadFeed(const std::filesystem::path& file, Feed& feed, std::string& error) {
+bool LoadFeed(const std::filesystem::path& file, Feed& feed, std::string& error, const std::string& built_in) {
     feed = {};
-    std::ifstream in(file);
-    if (!in) return false;
+    std::ifstream from_file(file);
+    std::istringstream from_build(built_in);
+    if (!from_file && built_in.empty()) return false;
+    std::istream& in = from_file ? static_cast<std::istream&>(from_file) : from_build;
     std::string line;
     bool key = false;
     while (std::getline(in, line)) {

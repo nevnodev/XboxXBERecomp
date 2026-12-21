@@ -365,7 +365,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     {
         std::string fe;
         const fs::path file = fs::path(self).parent_path() / (app.game.short_name + "-updates.txt");
-        if (LoadFeed(file, app.builder->feed, fe)) app.builder->Log("update feed: " + app.builder->feed.url);
+        if (LoadFeed(file, app.builder->feed, fe, kFeedText)) app.builder->Log("update feed: " + app.builder->feed.url);
         else if (!fe.empty()) app.builder->Log("update feed: " + U8(file) + ": " + fe);
     }
     // the start's check for new versions (launcher.json "check_updates": off, only when the game is not installed yet,
