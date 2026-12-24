@@ -75,3 +75,19 @@ from the manifests), `tool <id>` (downloads and unpacks one; not the SDK, which 
 
 `launcher_cli <game.json> <root> latest [version]` prints the latest release and whether a launcher of that version
 would be offered it; `LAUNCHER_VERSION=v1.0.1` makes any command act as that release's launcher.
+
+## On a Mac (mac/main.mm)
+
+The same sections (Game, Manage, Log) in a window of the Mac's own controls, so VoiceOver reads every heading, button
+and check box with nothing more; progress and outcomes are spoken as VoiceOver announcements, and the d-pad moves from
+control to control (A presses, B goes back to the section tabs, LB and RB change section). It is for a game the update
+feed hands out prebuilt: the Mac feed's `package` is a zip of the game's app, which the launcher puts in
+`<short>/play` beside itself (the disc linked in as `play/assets`), then runs it with `--prepare-code` to build the
+game's code from the player's disc (platform/sdl/game_code_mac.cpp prints its progress). Updates come the same way,
+the saves and settings copied into `<short>/backups` first; the feed's `launcher` (named
+`<short>Launcher-mac-<version>.zip`, compared with the launcher's own version) replaces the launcher itself.
+
+`cmake -S sdk/launcher -B out/launcher-mac -G Ninja -DLAUNCHER_MAC=ON -DLAUNCHER_GAME=<the folder> -DLAUNCHER_FEED_FILE=<feed file> -DLAUNCHER_VERSION=<version>`
+builds `<short>Launcher.app` (an `icon.icns` in the game's folder is its icon). For tests with no one at the window:
+`--test-disc <copy>`, `--test-get-ready`, `--test-play`, `--test-update-launcher`, and `--test-dump`, which prints
+each section's controls as VoiceOver finds them and the Tab order.

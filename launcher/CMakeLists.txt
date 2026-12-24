@@ -3,6 +3,10 @@
 #   cmake -S sdk/launcher -B build/launcher -DLAUNCHER_GAME=<the game's launcher folder, with game.json>
 cmake_minimum_required(VERSION 3.25)
 project(xbe_launcher CXX C)
+if(APPLE)
+    enable_language(OBJCXX)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 13.0 CACHE STRING "")
+endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -111,6 +115,32 @@ if(WIN32)
         # one exe, nothing beside it: the C++ runtime linked in
         set_property(TARGET launcher launcher_core PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
     endif()
+elseif(APPLE AND LAUNCHER_MAC)
+    # the Mac launcher (mac/main.mm): AppKit, so VoiceOver reads it; the core's programs and downloads as the Linux
+    # test tool's (fork and exec, curl). LAUNCHER_FEED_FILE: the feed file built in; LAUNCHER_VERSION: its version
+    file(READ ${LAUNCHER_GAME}/game.json GJ)
+    string(JSON SHORT GET "${GJ}" short)
+    string(JSON TITLE GET "${GJ}" title)
+    if(NOT LAUNCHER_VERSION)
+        set(LAUNCHER_VERSION "dev")
+    endif()
+    set(MAC_RESOURCES ${LAUNCHER_GAME}/game.json)
+    if(LAUNCHER_FEED_FILE AND EXISTS "${LAUNCHER_FEED_FILE}")
+        configure_file(${LAUNCHER_FEED_FILE} ${CMAKE_BINARY_DIR}/${SHORT}-updates.txt COPYONLY)
+        list(APPEND MAC_RESOURCES ${CMAKE_BINARY_DIR}/${SHORT}-updates.txt)
+    endif()
+    if(EXISTS "${LAUNCHER_GAME}/icon.icns")
+        list(APPEND MAC_RESOURCES ${LAUNCHER_GAME}/icon.icns)
+        set(MAC_ICON icon.icns)
+    endif()
+    set_source_files_properties(${MAC_RESOURCES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    add_executable(launcher MACOSX_BUNDLE mac/main.mm test/posix.cpp ${MAC_RESOURCES})
+    set_target_properties(launcher PROPERTIES OUTPUT_NAME "${SHORT}Launcher"
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/mac/Info.plist.in
+        MACOSX_BUNDLE_BUNDLE_NAME "${TITLE} Launcher" MACOSX_BUNDLE_GUI_IDENTIFIER "com.xberecomp.${SHORT}.launcher"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${LAUNCHER_VERSION}" MACOSX_BUNDLE_ICON_FILE "${MAC_ICON}")
+    target_compile_options(launcher PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    target_link_libraries(launcher PRIVATE launcher_core "-framework Cocoa" "-framework GameController")
 else()
     add_executable(launcher_cli test/cli.cpp test/posix.cpp)
     target_link_libraries(launcher_cli PRIVATE launcher_core)
