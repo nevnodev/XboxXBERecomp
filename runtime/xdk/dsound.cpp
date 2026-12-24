@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <array>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -456,6 +457,14 @@ void Deactivate(Voice& v) {
 }
 
 // XBE_DSOUND_LOG=1 (read once: the calls that log run often on the game's threads)
+// XBE_DSOUND_LOG=3: each buffer played, with its length and bins (Play's log below)
+bool DsoundLogEvery() {
+    static const bool on = [] {
+        const char* e = std::getenv("XBE_DSOUND_LOG");
+        return e && *e == '3';
+    }();
+    return on;
+}
 bool DsoundLog() {
     static const bool on = [] {
         const char* e = std::getenv("XBE_DSOUND_LOG");
@@ -473,11 +482,22 @@ void Render(float* out, uint32_t frames) {
         rendered = 0;
         uint32_t n = 0;
         std::string top;
+        // XBE_DSOUND_LOG=3: every voice playing, however quiet, with its bins and its reverb send
+        static const bool every = [] {
+            const char* e = std::getenv("XBE_DSOUND_LOG");
+            return e && *e == '3';
+        }();
         for (auto& [obj, v] : g_voices) {
             if (v.paused || v.sync || (!v.stream && !v.playing)) continue;
             n++;
-            float g[kMixChannels][2];
-            Levels(v, g);
+            float g[kMixChannels][2], send = 0;
+            Levels(v, g, &send);
+            if (every) {
+                std::string bins;
+                for (uint32_t b = 0; b < v.nbins; b++) bins += " " + std::to_string(v.bin[b]) + ":" + std::to_string(v.bin_mb[v.bin[b]]);
+                LOGR("dsound:   voice %08X tag %X %uch %uHz vol %.3f gain %.3f/%.3f send %.3f%s%s bins%s", obj, v.tag, v.channels,
+                     v.rate, v.volume, g[0][0], g[0][1], send, v.stream ? " stream" : "", v.is3d ? " 3d" : "", bins.c_str());
+            }
             // a channel's left/right gains; a stereo voice's second channel too (its first is mostly left only)
             float sum = 0;
             for (uint32_t c = 0; c < std::min<uint32_t>(v.channels, 2); c++) sum = std::max(sum, g[c][0] + g[c][1]);
@@ -524,6 +544,21 @@ void Render(float* out, uint32_t frames) {
     }();
     static std::vector<float> to_reverb;
     to_reverb.assign(frames, 0.0f);
+    // XBE_DSOUND_LOG=3: what each channel of a voice of more than two carries, every 5 s (which lane holds what)
+    static std::map<uint32_t, std::array<double, kMixChannels>> energy;
+    std::map<uint32_t, std::array<double, kMixChannels>>* chan_energy = DsoundLogEvery() ? &energy : nullptr;
+    if (chan_energy) {
+        static uint64_t counted = 0;
+        if ((counted += frames) >= uint64_t(audio::kRate) * 5) {
+            counted = 0;
+            for (auto& [o, e] : energy) {
+                std::string ch;
+                for (double x : e) ch += " " + std::to_string(int(std::lround(10 * std::log10(x / (audio::kRate * 5.0) + 1e-12))));
+                LOGR("dsound:   channels %08X dB%s", o, ch.c_str());
+            }
+            energy.clear();
+        }
+    }
     for (auto& [obj, v] : g_voices) {
         if (v.paused || v.sync || (!v.stream && !v.playing)) continue;
         if (solo_tag >= 0 && long(v.tag) != solo_tag) continue;
@@ -594,6 +629,7 @@ void Render(float* out, uint32_t frames) {
                 if (g[c][0] == 0 && g[c][1] == 0 && send == 0) continue;
                 float a = Sample(v, from, at, int(c)), a1 = Sample(v, next_from, next, int(c));
                 a += (a1 - a) * t;
+                if (chan_energy && nch > 2) (*chan_energy)[obj][c] += double(a) * a;
                 l += a * g[c][0];
                 r += a * g[c][1];
                 mono += a;
@@ -1125,6 +1161,14 @@ BUFFER(SetBufferData, 3) {
 BUFFER(Play, 4) {
     FxLogBins("play", v);
     if (DsoundLog()) LOG_FIRST(8, "dsound: Play %08X flags %X", v.obj, a[3]);
+    if (DsoundLogEvery()) {
+        std::string bins;
+        for (uint32_t b = 0; b < v.nbins; b++)
+            if (v.bin_mb[v.bin[b]] > -10000) bins += " " + std::to_string(v.bin[b]) + ":" + std::to_string(v.bin_mb[v.bin[b]]);
+        const uint32_t bps = v.tag == 0x69 ? v.rate * v.channels / 2 : v.rate * v.channels * 2;  // IMA ADPCM about 4 bits
+        LOGR("dsound: play %08X data %08X %.2f s%s vol %.2f bins%s", v.obj, v.data, bps ? double(v.play_len) / bps : 0.0,
+             a[3] & 1 ? " loop" : "", v.volume, bins.c_str());
+    }
     v.playing = true;
     v.looping = a[3] & 1;
     if (a[3] & 2) v.pos = 0;
