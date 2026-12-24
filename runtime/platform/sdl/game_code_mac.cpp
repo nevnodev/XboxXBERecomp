@@ -152,6 +152,18 @@ fs::path Config() {
     return {};
 }
 
+// --prepare-code (the Mac launcher): no window, boxes or speech; what happens printed as lines the launcher reads:
+// "progress <percent> <what>", "error <what>", "need-command-line-tools", "ready"
+bool g_headless = false;
+void Report(const std::string& line) {
+    if (!g_headless) return;
+    std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+}
+void Say(const std::string& text) {
+    if (!g_headless) speech::Say(text);
+}
+
 void SetTitle(const std::string& text) {
     if (auto* w = static_cast<SDL_Window*>(Window())) SDL_SetWindowTitle(w, text.c_str());
 }
@@ -159,7 +171,8 @@ void SetTitle(const std::string& text) {
 bool Fail(const std::string& what) {
     LOGE("Game code: %s", what.c_str());
     std::string text = what + "\n\nThe details are in logs/compile.log beside the app.";
-    if (std::getenv("XBE_QUIET_BUILD")) return false;  // tests: no box left waiting for a click
+    Report("error " + what);
+    if (g_headless || std::getenv("XBE_QUIET_BUILD")) return false;  // tests: no box left waiting for a click
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Fight Night Round 2", text.c_str(),
                              static_cast<SDL_Window*>(Window()));
     return false;
@@ -172,10 +185,12 @@ bool Build(const std::vector<uint8_t>& xbe, const std::string& stamp) {
     if (ec) return Fail("The folder the game is in cannot be written to. Move it somewhere you can write to, such as Documents.");
     const fs::path config = Config();
     if (config.empty() || !fs::exists(CompilerDir() / "xbe_recomp", ec)) return Fail("The app is missing its compiler files.");
-    const std::string title = SDL_GetWindowTitle(static_cast<SDL_Window*>(Window()));
+    const char* had = Window() ? SDL_GetWindowTitle(static_cast<SDL_Window*>(Window())) : nullptr;
+    const std::string title = had ? had : "";
     // 1: the player's xbe to C++
     SetTitle(title + " - reading your disc's code");
-    speech::Say("Preparing the game from your disc. Reading its code.");  // VoiceOver, as the Windows build window
+    Say("Preparing the game from your disc. Reading its code.");
+    Report("progress 0 Reading your disc's code");  // VoiceOver, as the Windows build window
     const fs::path work = WorkDir();
     std::ofstream(work / IMAGE_XBE, std::ios::binary).write(reinterpret_cast<const char*>(xbe.data()), std::streamsize(xbe.size()));
     if (Run({(CompilerDir() / "xbe_recomp").string(), config.string(), (work / IMAGE_XBE).string(), work.string(), "--xdk",
@@ -208,8 +223,9 @@ bool Build(const std::vector<uint8_t>& xbe, const std::string& stamp) {
         done++;
         const size_t percent = done * 100 / std::max<size_t>(jobs.size(), 1);
         SetTitle(title + " - preparing the game, " + std::to_string(percent) + "%");
+        Report("progress " + std::to_string(5 + percent * 90 / 100) + " Building the game's code");
         static size_t said = 0;  // every quarter
-        if (percent / 25 > said / 25 && percent < 100) said = percent, speech::Say("Building, " + std::to_string(percent / 25 * 25) + " percent.");
+        if (percent / 25 > said / 25 && percent < 100) said = percent, Say("Building, " + std::to_string(percent / 25 * 25) + " percent.");
         return !ec;
     };
     while (next < jobs.size() || !running.empty()) {
@@ -228,6 +244,7 @@ bool Build(const std::vector<uint8_t>& xbe, const std::string& stamp) {
     // executable overrides stay exported (weak, so dyld takes the executable's): every other call between the code's
     // functions is then a direct call, not one through dyld's stubs (twice as slow: the intro movie took 76 s for 36)
     SetTitle(title + " - finishing");
+    Report("progress 96 Finishing");
     {
         char self[4096] = {};
         uint32_t n = sizeof self;
@@ -263,7 +280,7 @@ bool Build(const std::vector<uint8_t>& xbe, const std::string& stamp) {
     if (Run(link, work) != 0) return Fail("Linking the game's code failed.");
     std::ofstream(StampFile()) << stamp << "\n";
     SetTitle(title);
-    speech::Say("The game is ready.");
+    Say("The game is ready.");
     LOGR("Game code: built %s", CodeDylib().string().c_str());
     return true;
 }
@@ -277,6 +294,8 @@ bool PrepareGameCode(const GameFiles& game) {
         if (!HaveCompiler()) {
             // the system's offer to install them, then the player starts the game again
             Run({"/usr/bin/xcode-select", "--install"}, ExeDir());
+            Report("need-command-line-tools");
+            if (g_headless) return false;
             SDL_ShowSimpleMessageBox(
                 SDL_MESSAGEBOX_INFORMATION, "Fight Night Round 2",
                 "The first start builds the game's code from your disc, which needs Apple's Command Line Tools.\n\n"
@@ -284,7 +303,7 @@ bool PrepareGameCode(const GameFiles& game) {
                 static_cast<SDL_Window*>(Window()));
             return false;
         }
-        if (!std::getenv("XBE_QUIET_BUILD"))  // tests: no box to click
+        if (!g_headless && !std::getenv("XBE_QUIET_BUILD"))  // tests: no box to click
             SDL_ShowSimpleMessageBox(
             SDL_MESSAGEBOX_INFORMATION, "Fight Night Round 2",
             "The first start builds the game's code from your disc. This takes a minute or two; the window's title shows "
@@ -296,7 +315,12 @@ bool PrepareGameCode(const GameFiles& game) {
     return true;
 }
 
-int PrepareGameCodeHeadless(const GameFiles& game) { return PrepareGameCode(game) ? 0 : 1; }
+int PrepareGameCodeHeadless(const GameFiles& game) {
+    g_headless = true;
+    if (!PrepareGameCode(game)) return 1;
+    Report("ready");
+    return 0;
+}
 
 }  // namespace app
 #endif  // XBE_GAME_DYLIB

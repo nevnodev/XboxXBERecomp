@@ -370,11 +370,23 @@ void WheelTestForce(float) {}
 }  // namespace input
 
 int main(int argc, char** argv) {
+    // --prepare-code: only the game's code built (or found current) and loaded, then out, with no window: the Mac
+    // launcher's "Getting the game ready", which reads the progress lines it prints
+    bool prepare = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--instance") && i + 1 < argc) setenv("INSTANCE", argv[++i], 1);
+        else if (!std::strcmp(argv[i], "--prepare-code")) prepare = true;
         else if (argv[i][0] != '-') app::g_game_arg = argv[i];
     }
     SDL_SetHint(SDL_HINT_APP_NAME, app::Narrow(app::kGame.title).c_str());
+    if (prepare) {
+        logx::Init((app::ExeDir() / "logs").string(), app::kGame.log);
+        app::Load();
+        if (app::kGame.init) app::kGame.init();
+        app::GameFiles game;
+        if (!app::FindGame(game)) return 1;
+        return app::PrepareGameCodeHeadless(game);
+    }
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "SDL failed to start: %s\n", SDL_GetError());
         return 1;
