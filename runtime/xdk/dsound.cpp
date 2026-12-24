@@ -626,7 +626,9 @@ void Render(float* out, uint32_t frames) {
                 LOGR("dsound: reverb %s", ir && lr && n ? "from a recorded response" : "modelled (I3DL2)");
             }
         }
-        if (level > 0 && ir && g_conv.On()) g_conv.Process(to_reverb.data(), out, frames, g_conv_gain);
+        float conv_gain = g_conv_gain;
+        if (ir && app::kGame.reverb_ir_gain && app::kGame.reverb_ir_gain() >= 0) conv_gain = app::kGame.reverb_ir_gain();
+        if (level > 0 && ir && g_conv.On()) g_conv.Process(to_reverb.data(), out, frames, conv_gain);
         else if (level > 0) g_reverb.Process(to_reverb.data(), out, frames);
         if (measure) {
             for (uint32_t i = 0; i < frames; i++) wet += double(out[2 * i]) * out[2 * i];

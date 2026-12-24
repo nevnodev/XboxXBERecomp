@@ -229,6 +229,9 @@ struct GameInfo {
     // sets lr (interleaved stereo, 48 kHz, kept by the title while it is current) and frames. Its level is the
     // listener's Room, as the model's
     uint32_t (*reverb_ir)(const float** lr, uint32_t* frames) = nullptr;
+    // the response's own level, in place of the listener's Room (another console's fixed effect volume), read with it;
+    // none or below 0: the Room
+    float (*reverb_ir_gain)() = nullptr;
     // movies step one frame per game frame and the host holds a frame BinkWait says is early (xdk/bink.cpp); off for a
     // title whose movie loop waits on BinkWait itself
     bool bink_frame_hold = true;
